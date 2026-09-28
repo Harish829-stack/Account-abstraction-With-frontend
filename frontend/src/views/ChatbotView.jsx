@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
+import ReactMarkdown from 'react-markdown';
 import { useChatbotContext } from '../context/ChatbotContext';
 import { useAppContext } from '../context/AppContext';
 import { ethers } from 'ethers';
@@ -314,14 +315,14 @@ function AgentWorkspace({
         {messages.map((m, i) =>
           m.role === "user" ? (
             <div className="row row--user" key={i}>
-              <div className="bubble">{m.content}</div>
+              <div className="bubble markdown-body"><ReactMarkdown>{m.content}</ReactMarkdown></div>
               <span className="avatar"><UserIcon /></span>
             </div>
           ) : (
             <div className="row row--agent" key={i}>
               <span className="avatar avatar--bot"><BotIcon size={15} /></span>
               <div className="stack">
-                <div className="bubble">{m.content}</div>
+                <div className="bubble markdown-body"><ReactMarkdown>{m.content}</ReactMarkdown></div>
                 {m.ops?.map((op) => (
                   <div className="op" key={op.iteration}>
                     <span className="op__check"><CheckCircle size={15} /></span>
