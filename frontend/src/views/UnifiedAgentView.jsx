@@ -97,7 +97,7 @@ const SCOPES = [
 ];
 
 const TABS = [
-  { id: "setup",     label: "Create Assistant", step: 1 },
+  { id: "setup",     label: "Configure Assistants", step: 1 },
   { id: "workspace", label: "Workspace", step: 2 },
 ];
 
@@ -146,7 +146,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
       <Progress active={1} total={2} />
       <CardHeader
         title="Configure AI Assistants"
-        subtitle="Select the capabilities you want to enable and set their spending limits."
+        subtitle="Select the capabilities you want to enable and set their on-chain spending limits."
       />
 
       <p className="label">1. Select capabilities & set limits</p>
@@ -154,33 +154,81 @@ function CreateAssistantStep({ onCreate, isCreating }) {
         {SCOPES.map((s) => {
           const config = scopesConfig[s.id];
           return (
-            <div key={s.id} style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px',
-              borderRadius: '12px', border: `1px solid ${config.enabled ? '#10b981' : '#e5e7eb'}`,
-              backgroundColor: config.enabled ? 'rgba(16, 185, 129, 0.05)' : '#fff'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <input 
-                  type="checkbox" 
-                  checked={config.enabled} 
-                  onChange={() => handleToggle(s.id)}
-                  style={{ width: '16px', height: '16px', accentColor: '#10b981' }}
-                />
+            <div 
+              key={s.id} 
+              style={{
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'space-between', 
+                padding: '14px 16px',
+                borderRadius: '14px', 
+                border: config.enabled ? '1px solid #00f59b' : '1px solid rgba(255, 255, 255, 0.08)',
+                backgroundColor: config.enabled ? 'rgba(0, 245, 155, 0.08)' : 'rgba(7, 9, 14, 0.55)',
+                boxShadow: config.enabled ? '0 0 20px rgba(0, 245, 155, 0.12)' : 'none',
+                transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
+              }}
+            >
+              <div 
+                style={{ display: 'flex', alignItems: 'center', gap: '14px', cursor: 'pointer' }}
+                onClick={() => handleToggle(s.id)}
+              >
+                <div style={{
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '6px',
+                  border: config.enabled ? '1.5px solid #00f59b' : '1.5px solid rgba(255, 255, 255, 0.2)',
+                  backgroundColor: config.enabled ? '#00f59b' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  color: '#07090e',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  transition: 'all 0.15s ease'
+                }}>
+                  {config.enabled && '✓'}
+                </div>
                 <div>
-                  <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#111827' }}>{s.emoji} {s.name}</div>
-                  <div style={{ fontSize: '12px', color: '#6b7280' }}>{s.desc}</div>
+                  <div style={{ fontWeight: '700', fontSize: '14.5px', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span>{s.emoji}</span> 
+                    <span>{s.name}</span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#9ca3af', marginTop: '2px' }}>{s.desc}</div>
                 </div>
               </div>
+
               {config.enabled && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <input
                     type="number"
                     value={config.limit}
                     onChange={(e) => handleLimitChange(s.id, e.target.value)}
-                    style={{ width: '80px', padding: '4px 8px', fontSize: '14px', border: '1px solid #d1d5db', borderRadius: '6px', outline: 'none' }}
+                    style={{ 
+                      width: '90px', 
+                      padding: '8px 12px', 
+                      fontSize: '14px', 
+                      fontWeight: '600',
+                      fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                      backgroundColor: 'rgba(7, 9, 14, 0.85)',
+                      color: '#ffffff',
+                      border: '1px solid rgba(0, 245, 155, 0.4)', 
+                      borderRadius: '8px', 
+                      outline: 'none',
+                      boxShadow: '0 0 10px rgba(0, 245, 155, 0.1)'
+                    }}
                     placeholder="Limit"
                   />
-                  <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: 'bold' }}>{s.id === 'erc20' ? 'USDC' : 'ETH'}</span>
+                  <span style={{ 
+                    fontSize: '11.5px', 
+                    color: '#00f59b', 
+                    fontWeight: '700',
+                    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                    backgroundColor: 'rgba(0, 245, 155, 0.1)',
+                    border: '1px solid rgba(0, 245, 155, 0.2)',
+                    padding: '4px 8px',
+                    borderRadius: '6px'
+                  }}>
+                    {s.id === 'erc20' ? 'USDC' : 'ETH'}
+                  </span>
                 </div>
               )}
             </div>
@@ -188,7 +236,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
         })}
       </div>
 
-      <p className="label" style={{ marginTop: '16px' }}>
+      <p className="label" style={{ marginTop: '24px' }}>
         2. Set access duration <span className="label__muted">(days before expiry)</span>
       </p>
       <div className="field">
@@ -205,9 +253,14 @@ function CreateAssistantStep({ onCreate, isCreating }) {
         <span className="field__suffix">days</span>
       </div>
 
-      <button className="agent-btn" style={{ marginTop: '16px' }} disabled={isCreating || !hasAnySelected} onClick={() => onCreate?.({ scopesConfig, validityDays })}>
+      <button 
+        className="agent-btn" 
+        style={{ marginTop: '16px' }} 
+        disabled={isCreating || !hasAnySelected} 
+        onClick={() => onCreate?.({ scopesConfig, validityDays })}
+      >
         {isCreating ? <SpinnerIcon /> : <CheckCircle />}
-        {isCreating ? 'Creating & Authorizing...' : 'Create Assistants'}
+        {isCreating ? 'Creating & Authorizing Assistants...' : 'Create & Authorize Assistants'}
       </button>
     </div>
   );
@@ -255,20 +308,42 @@ function AgentWorkspace({
             className="agent-dropdown" 
             value={activeAgentAddress || "financial"} 
             onChange={(e) => setActiveAgentAddress(e.target.value)}
-            style={{ padding: '6px 32px 6px 12px', borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '14px', fontWeight: 'bold', backgroundColor: '#f9fafb', appearance: 'none', backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 24 24\' stroke=\'%236b7280\'%3E%3Cpath stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M19 9l-7 7-7-7\'%3E%3C/path%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center', backgroundSize: '16px' }}
+            style={{ 
+              padding: '8px 36px 8px 14px', 
+              borderRadius: '10px', 
+              border: '1px solid rgba(255, 255, 255, 0.12)', 
+              fontSize: '13.5px', 
+              fontWeight: '700', 
+              color: '#ffffff',
+              backgroundColor: 'rgba(7, 9, 14, 0.9)', 
+              appearance: 'none', 
+              backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 24 24\' stroke=\'%2300f59b\'%3E%3Cpath stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M19 9l-7 7-7-7\'%3E%3C/path%3E%3C/svg%3E")', 
+              backgroundRepeat: 'no-repeat', 
+              backgroundPosition: 'right 10px center', 
+              backgroundSize: '15px',
+              cursor: 'pointer',
+              outline: 'none',
+              boxShadow: '0 4px 15px rgba(0,0,0,0.4)',
+              transition: 'all 0.15s ease'
+            }}
           >
-            <option value="financial">💹 Financial Agent (Portfolio & Data)</option>
+            <option value="financial" style={{ backgroundColor: '#0b0e14', color: '#00f59b' }}>
+              💹 Financial Agent (Portfolio & Data)
+            </option>
             {agents.map((a) => (
-              <option key={a.agentAddress} value={a.agentAddress}>
+              <option key={a.agentAddress} value={a.agentAddress} style={{ backgroundColor: '#0b0e14', color: '#f3f4f6' }}>
                 {a.name} ({a.scope.toUpperCase()})
               </option>
             ))}
           </select>
           <span className="ws__status">
             <i className="dot" />
-            {activeAgentAddress && activeAgentAddress !== 'financial' ? `${activeAgentAddress.slice(0, 6)}...${activeAgentAddress.slice(-4)}` : "Read-Only"}
+            {activeAgentAddress && activeAgentAddress !== 'financial' 
+              ? `${activeAgentAddress.slice(0, 6)}...${activeAgentAddress.slice(-4)}` 
+              : "Read-Only Market Telemetry"}
           </span>
         </div>
+
         <div className="ws__pills">
           {activeAgentAddress && activeAgentAddress !== 'financial' && (
             <>
@@ -914,10 +989,6 @@ export default function UnifiedAgentView() {
                             <CreateAssistantStep 
                                 onCreate={handleCreateAssistant} 
                                 isCreating={isCreating} 
-                                initialName={config.name}
-                                initialScopeId={config.scope.id}
-                                initialLimit={config.limit}
-                                initialValidityDays={config.validityDays}
                             />
                         </div>
                     )}
