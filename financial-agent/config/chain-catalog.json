@@ -5,7 +5,7 @@
       "name": "Sepolia",
       "slug": "sepolia",
       "isTestnet": true,
-      "defaultRpcUrl": "https://rpc.sepolia.org",
+      "defaultRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
       "explorerUrl": "https://sepolia.etherscan.io",
       "explorerApiUrl": "https://api.etherscan.io/v2/api",
       "nativeCurrency": {
