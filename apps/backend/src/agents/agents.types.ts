@@ -15,6 +15,10 @@ export interface CreateAgentInput {
   validAfter?: number;
   validUntil?: number;
   txHashInstall?: string;
+  /** Smart Sessions: cumulative budget (same units as maxAmount), max user ops, native recipients. */
+  budget?: string;
+  maxUses?: number;
+  recipients?: string[];
 }
 
 export interface AuthorizeAgentInput {
@@ -43,8 +47,24 @@ export interface SyncAgentsInput {
   activeAgentAddresses: string[];
 }
 
+export interface AgentCall {
+  to: string;
+  value: string;
+  data: string;
+}
+
 export interface AgentResponse {
   agentAddress: string;
+  /** "smart-sessions" for agents created on the SmartSessions module, "legacy" for SessionKeyValidator agents. */
+  validatorType: "smart-sessions" | "legacy";
+  permissionId?: string;
+  /** Smart Sessions: the call the OWNER must execute (via the account) to enable this session. */
+  enableCall?: AgentCall;
+  /** Smart Sessions: the call the OWNER executes to revoke this session. */
+  revokeCall?: AgentCall;
+  budget?: string;
+  maxUses?: number;
+  recipients?: string[];
   name?: string;
   scope: string;
   maxAmount?: string;

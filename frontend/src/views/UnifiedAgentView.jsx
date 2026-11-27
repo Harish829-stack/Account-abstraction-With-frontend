@@ -6,7 +6,7 @@ import { useAppContext } from '../context/AppContext';
 import { ethers } from 'ethers';
 import { SessionKeyValidatorABI, SmartAccountABI } from '../utils/abis';
 import { buildAndSendAccountOp, encodeERC7579Single, encodeERC7579Batch, getActiveSessionKeysOnChain, getPrevValidator } from '../utils/helpers';
-import { estimateUserOperationGas, sendUserOperation, getUserOpReceipt, getDynamicGasFees, applyBufferedGasEstimate } from '../utils/bundler';
+import { getUserOpReceipt } from '../utils/bundler';
 import { getDefaultChainId } from '../config/chains';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
@@ -105,6 +105,10 @@ const TABS = [
 ];
 
 const DEFAULT_AGENT_VALIDITY_DAYS = "30";
+// Canonical ERC-7579 SmartSessions module (same address on every supported chain).
+const SMART_SESSIONS_ADDRESS = "0x00000000008bDABA73cD9815d79069c247Eb4bDA";
+const isSmartSessionAgent = (agent) => agent?.validatorType === "smart-sessions";
+const parseRecipients = (text) => String(text || "").split(/[\s,]+/).map((r) => r.trim()).filter(Boolean);
 const SECONDS_PER_DAY = 86400;
 const FINANCIAL_CONTEXT_TTL_MS = 15000;
 
@@ -123,7 +127,7 @@ const formatExpiry = (validUntil) => {
 
 function CreateAssistantStep({ onCreate, isCreating }) {
   const [scopesConfig, setScopesConfig] = useState({
-    native: { enabled: false, limit: "0.01" },
+    native: { enabled: false, limit: "0.01", recipients: "" },
     uniswap: { enabled: true, limit: "0.01" },
     erc20: { enabled: false, limit: "10" }
   });
@@ -141,6 +145,10 @@ function CreateAssistantStep({ onCreate, isCreating }) {
       ...prev,
       [id]: { ...prev[id], limit: val }
     }));
+  };
+
+  const handleRecipientsChange = (val) => {
+    setScopesConfig(prev => ({ ...prev, native: { ...prev.native, recipients: val } }));
   };
 
   const hasAnySelected = Object.values(scopesConfig).some(c => c.enabled);
@@ -239,6 +247,22 @@ function CreateAssistantStep({ onCreate, isCreating }) {
           );
         })}
       </div>
+
+      {scopesConfig.native.enabled && (
+        <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
+          <p className="label" style={{ margin: '0 0 6px' }}>
+            Allowed ETH recipients <span className="label__muted">(enforced on-chain; up to 10, comma-separated)</span>
+          </p>
+          <textarea
+            className="field__input"
+            rows={2}
+            value={scopesConfig.native.recipients}
+            onChange={(e) => handleRecipientsChange(e.target.value)}
+            placeholder="0xabc..., 0xdef..."
+            style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: '12.5px' }}
+          />
+        </div>
+      )}
 
       <p className="label" style={{ marginTop: '24px' }}>
         2. Set access duration <span className="label__muted">(days before expiry)</span>
@@ -502,7 +526,7 @@ export default function UnifiedAgentView() {
         setActiveAgentAddress,
         messages: chatbotMessages,
         sendMessage: sendChatbotMessage,
-        generateAgent,
+        createSessionAgent,
         authorizeAgent,
         deleteAgent,
         clearAgents,
@@ -729,188 +753,76 @@ export default function UnifiedAgentView() {
             toast.error("Assistant access duration must be between 1 and 365 days.");
             return;
         }
-        
+
         const selectedScopes = SCOPES.filter(s => scopesConfig[s.id].enabled);
         if (selectedScopes.length === 0) return;
 
+        const recipients = parseRecipients(scopesConfig.native?.recipients);
+        if (scopesConfig.native?.enabled) {
+            if (recipients.length === 0 || recipients.length > 10 || !recipients.every((r) => ethers.isAddress(r))) {
+                toast.error("Add 1–10 valid recipient addresses for ETH transfers.");
+                return;
+            }
+            if (recipients.some((r) => r.toLowerCase() === smartAccountAddress.toLowerCase())) {
+                toast.error("Your smart account cannot be an ETH transfer recipient.");
+                return;
+            }
+        }
+
         setIsCreating(true);
         try {
-            // 1. Generate keys from backend for all selected scopes
-            const genAgents = [];
-            for (const scope of selectedScopes) {
-                const limit = scopesConfig[scope.id].limit;
-                const name = `${scope.name} Assistant`;
-                const addr = await generateAgent(scope.id, limit, name);
-                genAgents.push({
-                    agentAddress: addr,
-                    name,
-                    scope,
-                    limit,
-                    validityDays: String(Math.floor(parsedValidityDays))
-                });
-            }
-
-            // 2. Build Authorize UserOp
-            const SESSION_KEY_VALIDATOR = env.SESSION_KEY_VALIDATOR;
-            if (!SESSION_KEY_VALIDATOR) throw new Error("SessionKeyValidator address missing from chain config.");
             const validUntil = Math.floor(Date.now() / 1000) + (Math.floor(parsedValidityDays) * SECONDS_PER_DAY);
 
-            const allKeyData = [];
-            for (const gen of genAgents) {
-                const { target, selector, maxValue } = getAgentRule({ scope: gen.scope, limit: gen.limit });
-                gen.target = target;
-                gen.selector = selector;
-                gen.maxValue = maxValue;
-                allKeyData.push([gen.agentAddress, target, selector, maxValue, 0, validUntil, 0]);
-            }
-
-            const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-            const isInstalled = await accountContract.isModuleInstalled(1, SESSION_KEY_VALIDATOR, "0x");
-
-            let callData;
-            if (!isInstalled) {
-                const coder = new ethers.AbiCoder();
-                const initData = coder.encode(
-                    ["tuple(address sessionKey, address target, bytes4 selector, uint256 maxValue, uint48 validAfter, uint48 validUntil, uint256 maxUses)[]"],
-                    [allKeyData]
-                );
-                const accountIface = new ethers.Interface(SmartAccountABI);
-                callData = accountIface.encodeFunctionData("installModule", [1, SESSION_KEY_VALIDATOR, initData]);
-            } else {
-                const validatorIface = new ethers.Interface(SessionKeyValidatorABI);
-                const innerCalls = allKeyData.map(keyData => 
-                    validatorIface.encodeFunctionData("addSessionKey", [keyData])
-                );
-                const batchedData = encodeERC7579Batch(
-                    innerCalls.map(() => SESSION_KEY_VALIDATOR),
-                    innerCalls.map(() => 0n),
-                    innerCalls
-                );
-                callData = batchedData;
-            }
-
-            const entryPoint = new ethers.Contract(
-                env.ENTRY_POINT,
-                ["function getNonce(address sender, uint192 key) view returns (uint256)"],
-                provider
-            );
-
-            const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
-            const { maxFeePerGas, maxPriorityFeePerGas } = await getDynamicGasFees(provider, chainId);
-
-            const userOp = {
-                sender: smartAccountAddress,
-                nonce: ethers.toBeHex(nonce),
-                factory: "0x",
-                factoryData: "0x",
-                callData,
-                callGasLimit: "0x0",
-                verificationGasLimit: "0x0",
-                preVerificationGas: "0x0",
-                maxFeePerGas: ethers.toBeHex(maxFeePerGas),
-                maxPriorityFeePerGas: ethers.toBeHex(maxPriorityFeePerGas),
-                paymaster: "0x",
-                paymasterVerificationGasLimit: "0x",
-                paymasterPostOpGasLimit: "0x",
-                paymasterData: "0x",
-                signature: "0x"
-            };
-
-            const est = await estimateUserOperationGas(userOp, chainId);
-            applyBufferedGasEstimate(userOp, est);
-
-            const packUserOp = (op) => {
-                const accountGasLimits = ethers.concat([
-                    ethers.zeroPadValue(ethers.toBeHex(op.verificationGasLimit), 16),
-                    ethers.zeroPadValue(ethers.toBeHex(op.callGasLimit), 16)
-                ]);
-                const gasFees = ethers.concat([
-                    ethers.zeroPadValue(ethers.toBeHex(op.maxPriorityFeePerGas), 16),
-                    ethers.zeroPadValue(ethers.toBeHex(op.maxFeePerGas), 16)
-                ]);
-                return {
-                    sender: op.sender,
-                    nonce: op.nonce,
-                    initCode: "0x",
-                    callData: op.callData,
-                    accountGasLimits,
-                    preVerificationGas: op.preVerificationGas,
-                    gasFees,
-                    paymasterAndData: "0x",
-                    signature: op.signature
-                };
-            };
-
-            const packedForHash = packUserOp(userOp);
-            const epHashContract = new ethers.Contract(
-                env.ENTRY_POINT,
-                ["function getUserOpHash(tuple(address sender, uint256 nonce, bytes initCode, bytes callData, bytes32 accountGasLimits, uint256 preVerificationGas, bytes32 gasFees, bytes paymasterAndData, bytes signature) userOp) view returns (bytes32)"],
-                provider
-            );
-
-            const userOpHash = await epHashContract.getUserOpHash(packedForHash);
-            const sig = await signer.signMessage(ethers.getBytes(userOpHash));
-            userOp.signature = sig;
-
-            const returnedHash = await sendUserOperation(userOp, chainId);
-            trackOp(returnedHash, 'Batch Create AI Assistants', { calldata: userOp.callData, tags: [ActionTag.SESSION_KEY] });
-
-            const receipt = await waitForReceipt(returnedHash);
-
-            if (receipt && receipt.success) {
-                for (const gen of genAgents) {
-                    const authorizedAgent = {
-                        agentAddress: gen.agentAddress,
-                        name: gen.name,
-                        scope: gen.scope.id,
-                        maxAmount: gen.limit,
-                        maxValueWei: gen.maxValue.toString(),
-                        target: gen.target,
-                        selector: gen.selector,
-                        validAfter: 0,
-                        validUntil,
-                        txHashInstall: returnedHash,
-                        authorized: true
-                    };
-                    await authorizeAgent(authorizedAgent);
+            // 1. The backend generates each agent key and compiles its scope into a Smart Sessions
+            //    session (allowlist + per-tx and cumulative limits + expiry) enforced on-chain.
+            const created = [];
+            for (const scope of selectedScopes) {
+                const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, `${scope.name} Assistant`, {
+                    validUntil,
+                    recipients: scope.id === 'native' ? recipients : undefined
+                });
+                if (!isSmartSessionAgent(agent) || !agent.enableCall?.data) {
+                    throw new Error("The signing service did not return a Smart Sessions grant.");
                 }
-                go("workspace");
-            } else {
-                toast.error("Assistant creation failed or timed out. Please try again.");
+                created.push(agent);
             }
+
+            // 2. One owner user op: install the SmartSessions validator (first time only) + enable each session.
+            const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
+            const installed = await accountContract.isModuleInstalled(1, SMART_SESSIONS_ADDRESS, "0x");
+            const calls = [];
+            if (!installed) {
+                const accountIface = new ethers.Interface(SmartAccountABI);
+                calls.push({ to: smartAccountAddress, value: 0n, data: accountIface.encodeFunctionData("installModule", [1, SMART_SESSIONS_ADDRESS, "0x"]) });
+            }
+            for (const agent of created) {
+                calls.push({ to: agent.enableCall.to, value: BigInt(agent.enableCall.value || 0), data: agent.enableCall.data });
+            }
+            const callData = calls.length === 1
+                ? encodeERC7579Single(calls[0].to, calls[0].value, calls[0].data)
+                : encodeERC7579Batch(calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data));
+
+            const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
+            trackOp(opHash, 'Batch Create AI Assistants', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
+
+            const receipt = await waitForReceipt(opHash);
+            if (!receipt?.success) {
+                toast.error("Assistant creation failed or timed out. Please try again.");
+                return;
+            }
+
+            // 3. The backend checks isPermissionEnabled on-chain before marking each agent active.
+            for (const agent of created) {
+                await authorizeAgent({ agentAddress: agent.agentAddress, txHashInstall: opHash });
+            }
+            await refreshInstalledModules();
+            go("workspace");
         } catch (e) {
             console.error("Assistant creation failed:", e);
             toast.error(getFriendlyErrorMessage(e, "We could not create the assistant. Please check your wallet and try again."));
         } finally {
             setIsCreating(false);
         }
-    };
-
-    const getAgentRule = ({ scope, limit }) => {
-        let target = "0x0000000000000000000000000000000000000000";
-        let selector = "0x00000000";
-        let maxValue = 0n;
-
-        if (scope.id === 'native') {
-            target = "0x0000000000000000000000000000000000000000";
-            selector = "0x00000000";
-            maxValue = ethers.parseEther(limit);
-        } else if (scope.id === 'uniswap') {
-            if (!env.UNISWAP_ROUTER) throw new Error("Uniswap router address missing from chain config.");
-            target = env.UNISWAP_ROUTER;
-            selector = "0x00000000";
-            maxValue = ethers.parseEther(limit);
-        } else if (scope.id === 'erc20') {
-            if (!env.USDC_TOKEN) throw new Error("USDC token address missing from chain config.");
-            // ERC-20 scope supports USDC transfer and Aave approve+deposit batches.
-            // The current on-chain validator has one target/selector slot, so this
-            // scope is zero-native-value limited rather than target-selector limited.
-            target = "0x0000000000000000000000000000000000000000";
-            selector = "0x00000000";
-            maxValue = 0n;
-        }
-
-        return { target, selector, maxValue };
     };
 
     const waitForReceipt = async (opHash) => {
@@ -928,11 +840,11 @@ export default function UnifiedAgentView() {
         if (!smartAccountAddress || !provider) return;
         setIsSyncing(true);
         try {
+            // Reconciles LEGACY SessionKeyValidator agents only; Smart Sessions agents are re-checked
+            // on-chain by the signing service on every request.
             const validatorAddr = env.SESSION_KEY_VALIDATOR;
-            if (!validatorAddr) throw new Error("SessionKeyValidator address missing from chain config.");
-
             const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-            const moduleInstalled = await account.isModuleInstalled(1, validatorAddr, "0x");
+            const moduleInstalled = validatorAddr ? await account.isModuleInstalled(1, validatorAddr, "0x") : false;
             const activeKeys = moduleInstalled
                 ? await getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider)
                 : [];
@@ -948,7 +860,7 @@ export default function UnifiedAgentView() {
             await refreshAgents();
             await refreshInstalledModules();
 
-            if (!moduleInstalled) {
+            if (validatorAddr && !moduleInstalled) {
                 window.dispatchEvent(new CustomEvent("aa-session-key-module-revoked", {
                     detail: { smartAccountAddress, chainId }
                 }));
@@ -972,12 +884,18 @@ export default function UnifiedAgentView() {
         if (!confirmed) return;
         setIsDeleting(true);
         try {
-            const validatorAddr = env.SESSION_KEY_VALIDATOR;
-            if (!validatorAddr) throw new Error("SessionKeyValidator address missing from chain config.");
-
-            const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
-            const innerCall = skValidator.interface.encodeFunctionData("revokeSessionKey", [agentAddress]);
-            const callData = encodeERC7579Single(validatorAddr, 0n, innerCall);
+            const target = agents.find((a) => a.agentAddress?.toLowerCase() === agentAddress.toLowerCase());
+            let callData;
+            if (isSmartSessionAgent(target)) {
+                if (!target.revokeCall?.data) throw new Error("Session data for this assistant is missing.");
+                callData = encodeERC7579Single(target.revokeCall.to, 0n, target.revokeCall.data);
+            } else {
+                const validatorAddr = env.SESSION_KEY_VALIDATOR;
+                if (!validatorAddr) throw new Error("SessionKeyValidator address missing from chain config.");
+                const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
+                const innerCall = skValidator.interface.encodeFunctionData("revokeSessionKey", [agentAddress]);
+                callData = encodeERC7579Single(validatorAddr, 0n, innerCall);
+            }
             const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
             trackOp(opHash, 'Revoke AI Agent', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
 
@@ -1002,32 +920,44 @@ export default function UnifiedAgentView() {
     const handleRevokeAllAgents = async () => {
         const confirmed = await confirmAction({
             title: "Revoke all assistants?",
-            message: "This uninstalls the session-key validator and revokes every AI assistant on-chain.",
+            message: "This revokes every AI assistant on-chain (and uninstalls the legacy session-key validator if present).",
             confirmLabel: "Revoke all",
             danger: true,
         });
         if (!confirmed) return;
         setIsRevokingAll(true);
         try {
+            const calls = [];
+            // Smart Sessions agents: remove each live session.
+            for (const agent of agents) {
+                if (isSmartSessionAgent(agent) && !agent.revoked && agent.revokeCall?.data) {
+                    calls.push({ to: agent.revokeCall.to, value: 0n, data: agent.revokeCall.data });
+                }
+            }
+            // Legacy SessionKeyValidator agents (older accounts): revoke keys and uninstall the module.
             const validatorAddr = env.SESSION_KEY_VALIDATOR;
-            if (!validatorAddr) throw new Error("SessionKeyValidator address missing from chain config.");
-
-            const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
-            const activeKeys = await getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider);
-            const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
-            const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes"], [prev, "0x"]);
-            const accountIface = new ethers.Interface(SmartAccountABI);
-            const uninstallCallData = accountIface.encodeFunctionData("uninstallModule", [1, validatorAddr, deInitData]);
-            const revokeCallDatas = activeKeys.map((key) => (
-                skValidator.interface.encodeFunctionData("revokeSessionKey", [key.address])
-            ));
-            const callData = revokeCallDatas.length > 0
-                ? encodeERC7579Batch(
-                    [...revokeCallDatas.map(() => validatorAddr), smartAccountAddress],
-                    [...revokeCallDatas.map(() => 0n), 0n],
-                    [...revokeCallDatas, uninstallCallData]
-                )
-                : uninstallCallData;
+            if (validatorAddr) {
+                const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
+                if (await accountContract.isModuleInstalled(1, validatorAddr, "0x")) {
+                    const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
+                    const activeKeys = await getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider);
+                    const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
+                    const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes"], [prev, "0x"]);
+                    const accountIface = new ethers.Interface(SmartAccountABI);
+                    for (const key of activeKeys) {
+                        calls.push({ to: validatorAddr, value: 0n, data: skValidator.interface.encodeFunctionData("revokeSessionKey", [key.address]) });
+                    }
+                    calls.push({ to: smartAccountAddress, value: 0n, data: accountIface.encodeFunctionData("uninstallModule", [1, validatorAddr, deInitData]) });
+                }
+            }
+            if (calls.length === 0) {
+                await clearAgents({});
+                handleNewAgent();
+                return;
+            }
+            const callData = calls.length === 1
+                ? encodeERC7579Single(calls[0].to, calls[0].value, calls[0].data)
+                : encodeERC7579Batch(calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data));
             const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
             trackOp(opHash, 'Revoke All AI Agents', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
 

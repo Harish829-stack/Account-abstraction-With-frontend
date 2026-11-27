@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import type { AuthorizeAgentInput, CreateAgentInput, RevokeAgentInput } from "./agents.types";
@@ -8,6 +9,10 @@ export class AgentsRepository {
 
   findChain(chainId: number) {
     return this.prisma.chain.findUnique({ where: { chainId } });
+  }
+
+  findChainWithContracts(chainId: number) {
+    return this.prisma.chain.findUnique({ where: { chainId }, include: { contracts: true } });
   }
 
   findSmartAccount(address: string, chainId: number) {
@@ -29,8 +34,9 @@ export class AgentsRepository {
     });
   }
 
-  upsertAgent(input: CreateAgentInput, smartAccountId: number) {
+  upsertAgent(input: CreateAgentInput, smartAccountId: number, rawPermissions?: Prisma.InputJsonValue) {
     const keyAddress = input.agentAddress;
+    const raw = rawPermissions ?? this.toRawPermissions(input);
     return this.prisma.sessionKey.upsert({
       where: { smartAccountId_keyAddress: { smartAccountId, keyAddress } },
       update: {
@@ -44,7 +50,7 @@ export class AgentsRepository {
         validAfter: input.validAfter || 0,
         validUntil: input.validUntil || 0,
         txHashInstall: input.txHashInstall,
-        rawPermissions: this.toRawPermissions(input)
+        rawPermissions: raw
       },
       create: {
         smartAccountId,
@@ -61,8 +67,16 @@ export class AgentsRepository {
         validAfter: input.validAfter || 0,
         validUntil: input.validUntil || 0,
         txHashInstall: input.txHashInstall,
-        rawPermissions: this.toRawPermissions(input)
+        rawPermissions: raw
       }
+    });
+  }
+
+  /** Smart Sessions agents: the stored session is authoritative; only status/tx fields change. */
+  activateSmartSessionAgent(smartAccountId: number, agentAddress: string, txHashInstall?: string) {
+    return this.prisma.sessionKey.update({
+      where: { smartAccountId_keyAddress: { smartAccountId, keyAddress: agentAddress } },
+      data: { status: "active", revoked: false, txHashInstall, authorizedAt: new Date(), revokedAt: null, txHashRevoke: null }
     });
   }
 
@@ -126,6 +140,13 @@ export class AgentsRepository {
       const agents = await tx.sessionKey.findMany({ where: { smartAccountId } });
 
       for (const agent of agents) {
+        // The legacy SessionKeyValidator view says nothing about Smart Sessions agents; only expiry applies to them.
+        if ((agent.rawPermissions as { validatorType?: string } | null)?.validatorType === "smart-sessions") {
+          if (agent.validUntil > 0 && agent.validUntil < nowSeconds && !agent.revoked && agent.status !== "expired") {
+            await tx.sessionKey.update({ where: { id: agent.id }, data: { status: "expired", privateKey: null } });
+          }
+          continue;
+        }
         const isObservedActive = activeSet.has(agent.keyAddress.toLowerCase());
         const isExpired = agent.validUntil > 0 && agent.validUntil < nowSeconds;
 

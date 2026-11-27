@@ -292,6 +292,9 @@ module.exports = {
  * @param {string}          bundlerUrl
  * @param {object|null}     paymasterRoute    - Result from paymasterRouter.resolvePaymasterRoute().
  *                                             Pass null to skip paymaster (pure native path).
+ * @param {{validatorType:'legacy'|'smart-sessions', permissionId?:string}} sessionInfo
+ *                                             Smart Sessions agents use the SmartSessions nonce key and a
+ *                                             98-byte USE signature returned whole by the signing service.
  */
 async function buildAndSendAgentOp(
   agentWallet,
@@ -302,9 +305,11 @@ async function buildAndSendAgentOp(
   validatorAddress,
   nonce,
   bundlerUrl,
-  paymasterRoute = null
+  paymasterRoute = null,
+  sessionInfo = { validatorType: 'legacy' }
 ) {
     const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider);
+    const isSmartSession = sessionInfo.validatorType === 'smart-sessions';
 
     const rpcUserOp = {
         sender: smartAccountAddress,
@@ -322,11 +327,13 @@ async function buildAndSendAgentOp(
         paymasterVerificationGasLimit: paymasterRoute?.paymasterVerificationGasLimit || "0x",
         paymasterPostOpGasLimit: paymasterRoute?.paymasterPostOpGasLimit || "0x",
         paymasterData: paymasterRoute?.paymasterData || "0x",
-        // This MUST be an 85-byte signature for the SessionKeyValidator
-        signature: ethers.hexlify(ethers.concat([
-            agentWallet.address,
-            "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c"
-        ]))
+        // Estimation stub: SmartSessions USE layout, or the legacy 85-byte SessionKeyValidator layout
+        signature: isSmartSession
+            ? getStubSignature({ nonce: toHex(nonce) }, { permissionId: sessionInfo.permissionId })
+            : ethers.hexlify(ethers.concat([
+                agentWallet.address,
+                "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c"
+            ]))
     };
 
     let usePaymaster = rpcUserOp.paymaster && rpcUserOp.paymaster !== "0x";
@@ -389,15 +396,27 @@ async function buildAndSendAgentOp(
     );
     const userOpHash = await entryPoint.getUserOpHash(packedOp);
 
-    const rawSig = agentWallet.signUserOp
-        ? await agentWallet.signUserOp(packedOp)
-        : await agentWallet.signMessage(ethers.getBytes(userOpHash));
-    if (ethers.verifyMessage(ethers.getBytes(userOpHash), rawSig).toLowerCase() !== agentWallet.address.toLowerCase()) {
-        throw new Error('Signing service and transaction configuration do not match.');
+    if (isSmartSession) {
+        // The signing service returns the complete SmartSessions USE signature:
+        // 0x00 || permissionId (32) || raw ECDSA over userOpHash (65)
+        const full = await agentWallet.signUserOp(packedOp);
+        const bytes = ethers.getBytes(full);
+        if (bytes.length !== 98 || bytes[0] !== 0
+            || ethers.hexlify(bytes.slice(1, 33)).toLowerCase() !== String(sessionInfo.permissionId).toLowerCase()
+            || ethers.recoverAddress(userOpHash, ethers.hexlify(bytes.slice(33))).toLowerCase() !== agentWallet.address.toLowerCase()) {
+            throw new Error('Signing service and transaction configuration do not match.');
+        }
+        rpcUserOp.signature = full;
+    } else {
+        const rawSig = agentWallet.signUserOp
+            ? await agentWallet.signUserOp(packedOp)
+            : await agentWallet.signMessage(ethers.getBytes(userOpHash));
+        if (ethers.verifyMessage(ethers.getBytes(userOpHash), rawSig).toLowerCase() !== agentWallet.address.toLowerCase()) {
+            throw new Error('Signing service and transaction configuration do not match.');
+        }
+        // Pack the final 85-byte signature: [sessionKey(20)] + [sig(65)]
+        rpcUserOp.signature = packSessionKeySignature(agentWallet.address, rawSig);
     }
-    
-    // Pack the final 85-byte signature: [sessionKey(20)] + [sig(65)]
-    rpcUserOp.signature = packSessionKeySignature(agentWallet.address, rawSig);
 
     try {
         const opHash = await sendUserOperation(rpcUserOp, bundlerUrl);
@@ -414,7 +433,8 @@ async function buildAndSendAgentOp(
                 validatorAddress,
                 nonce,
                 bundlerUrl,
-                null // Force native path
+                null, // Force native path
+                sessionInfo
             );
         }
         throw e;

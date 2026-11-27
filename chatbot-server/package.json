@@ -11,6 +11,7 @@
   "license": "ISC",
   "dependencies": {
     "@aa/action-tags": "file:../packages/action-tags",
+    "@aa/smart-sessions": "file:../packages/smart-sessions",
     "axios": "^1.18.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

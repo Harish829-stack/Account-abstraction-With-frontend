@@ -1,7 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import type { SessionKey, SmartAccount } from "@prisma/client";
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import type { Prisma, SessionKey, SmartAccount } from "@prisma/client";
 import { AgentsRepository } from "./agents.repository";
 import { AgentKeysService } from "./agent-keys.service";
+import {
+  SMART_SESSIONS_VALIDATOR,
+  assertCanonicalContracts,
+  claimsSmartSession,
+  isPermissionEnabled,
+  readSmartSessionRecord,
+  requireEnabled,
+  ss,
+  type SmartSessionRecord
+} from "./smart-sessions";
 import type {
   AgentResponse,
   AuthorizeAgentInput,
@@ -15,18 +25,76 @@ import type {
 export class AgentsService {
   constructor(private readonly agentsRepository: AgentsRepository, private readonly keys: AgentKeysService) {}
 
+  /**
+   * New agents are Smart Sessions agents: the backend generates the key, compiles the scope into an
+   * on-chain session (allowlist + limits) and returns the call the owner must execute to enable it.
+   */
   async createAgent(input: Omit<CreateAgentInput, "agentAddress" | "privateKey">): Promise<AgentResponse> {
-    await this.requireChain(input.chainId);
+    const chain = await this.agentsRepository.findChainWithContracts(input.chainId);
+    if (!chain) throw new NotFoundException(`Chain ${input.chainId} not found`);
+    if (!chain.rpcUrl || !chain.isActive || chain.viewOnly) throw new ServiceUnavailableException("Chain is not available for agents");
+    if (!["native", "erc20", "uniswap"].includes(input.scope)) throw new BadRequestException("scope must be native, erc20 or uniswap");
+    if (!input.maxAmount) throw new BadRequestException("maxAmount is required");
+    const now = Math.floor(Date.now() / 1000);
+    if (!input.validUntil || input.validUntil <= now) throw new BadRequestException("validUntil must be in the future");
     const account = await this.requireOrCreateAccount(input.smartAccountAddress, input.chainId, input.ownerEoa);
     const generated = this.keys.generate(input.smartAccountAddress, input.chainId);
+    const contracts = Object.fromEntries(chain.contracts.map((c) => [c.key, c.address]));
+    let compiled: ss.CompiledScopeSession;
+    try {
+      compiled = ss.compileScopeSession({
+        scope: input.scope as ss.AgentScope,
+        account: input.smartAccountAddress,
+        agent: generated.agentAddress,
+        salt: ss.randomSalt(),
+        maxAmount: input.maxAmount,
+        budget: input.budget,
+        maxUses: input.maxUses,
+        validAfter: input.validAfter || 0,
+        validUntil: input.validUntil,
+        recipients: input.recipients,
+        contracts
+      });
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "Invalid agent permissions");
+    }
+    await assertCanonicalContracts(chain.rpcUrl, compiled.session);
+    const record: SmartSessionRecord = {
+      validatorType: SMART_SESSIONS_VALIDATOR,
+      permissionId: compiled.permissionId,
+      session: compiled.session,
+      summary: compiled.summary,
+      recipients: input.recipients
+    };
     const agent = await this.agentsRepository.upsertAgent({
-      ...input, agentAddress: generated.agentAddress, privateKey: generated.encryptedKey
-    }, account.id);
+      ...input,
+      agentAddress: generated.agentAddress,
+      privateKey: generated.encryptedKey,
+      target: ss.ADDRESSES.SMART_SESSIONS,
+      maxValueWei: compiled.summary.nativeBudget,
+      validAfter: compiled.summary.validAfter,
+      validUntil: compiled.summary.validUntil
+    }, account.id, record as unknown as Prisma.InputJsonValue);
     return this.serialize(agent);
   }
 
   async authorizeAgent(input: AuthorizeAgentInput): Promise<AgentResponse> {
     const account = await this.requireAccount(input.smartAccountAddress, input.chainId);
+    const existing = await this.agentsRepository.findAgent(account.id, input.agentAddress);
+    if (!existing) throw new NotFoundException("Agent not found");
+    const record = readSmartSessionRecord(existing.rawPermissions);
+    if (!record && claimsSmartSession(existing.rawPermissions)) {
+      throw new BadRequestException("Stored agent session failed its integrity check");
+    }
+    if (record) {
+      // Never trust the client: the session must be enabled on-chain for this exact permissionId.
+      const chain = await this.agentsRepository.findChain(input.chainId);
+      if (!chain?.rpcUrl) throw new ServiceUnavailableException("Chain is not available for agents");
+      if (existing.revoked || !existing.privateKey) throw new BadRequestException("Revoked agents cannot be re-authorized; create a new one");
+      requireEnabled(await isPermissionEnabled(chain.rpcUrl, record.permissionId, input.smartAccountAddress));
+      const agent = await this.agentsRepository.activateSmartSessionAgent(account.id, input.agentAddress, input.txHashInstall);
+      return this.serialize(agent);
+    }
     const agent = await this.agentsRepository.authorizeAgent(input, account.id);
     return this.serialize(agent);
   }
@@ -71,10 +139,6 @@ export class AgentsService {
     return this.serialize(agent);
   }
 
-  private async requireChain(chainId: number): Promise<void> {
-    const chain = await this.agentsRepository.findChain(chainId);
-    if (!chain) throw new NotFoundException(`Chain ${chainId} not found`);
-  }
 
   private async requireAccount(address: string, chainId: number): Promise<SmartAccount> {
     const account = await this.agentsRepository.findSmartAccount(address, chainId);
@@ -93,7 +157,19 @@ export class AgentsService {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const expired = !agent.revoked && agent.validUntil > 0 && agent.validUntil < nowSeconds;
     const status = agent.revoked ? "revoked" : expired ? "expired" : agent.status;
+    const record = readSmartSessionRecord(agent.rawPermissions);
+    const call = (c: { to: string; value?: bigint; data?: string }) => ({ to: c.to, value: (c.value ?? 0n).toString(), data: c.data ?? "0x" });
+    const smart = record ? {
+      validatorType: "smart-sessions" as const,
+      permissionId: record.permissionId,
+      enableCall: call(ss.enableSessionsCall([record.session])),
+      revokeCall: call(ss.removeSessionCall(record.permissionId)),
+      budget: record.summary.budget,
+      maxUses: record.summary.maxUses,
+      recipients: record.recipients
+    } : { validatorType: "legacy" as const };
     return {
+      ...smart,
       agentAddress: agent.keyAddress,
       name: agent.name || undefined,
       scope: agent.scope,

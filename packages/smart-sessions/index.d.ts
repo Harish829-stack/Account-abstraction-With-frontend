@@ -55,3 +55,18 @@ export declare function signUserOpHashForSession(
 export declare function checkCallsAgainstSession(session: Session, calls: Call[], account?: string): string[];
 export declare const smartSessionsIface: Interface;
 export declare const nexusIface: Interface;
+
+export type AgentScope = 'native' | 'erc20' | 'uniswap';
+export interface CompiledScopeSession {
+  session: Session;
+  permissionId: Hex;
+  summary: { scope: AgentScope; perTx: string; budget: string; nativeBudget: string; maxUses: number; validAfter: number; validUntil: number };
+}
+export declare function compileScopeSession(p: {
+  scope: AgentScope; account: string; agent: string; salt: Hex; maxAmount: string;
+  budget?: string; maxUses?: number; validUntil: number; validAfter?: number; recipients?: string[];
+  usdcDecimals?: number;
+  contracts?: { usdcToken?: string; aavePool?: string; uniswapRouter?: string; wethToken?: string };
+}): CompiledScopeSession;
+export declare const SCOPE_SELECTORS: Readonly<{ transfer: Hex; approve: Hex; deposit: Hex; swapExactETHForTokens: Hex }>;
+export declare const SCOPE_DEFAULTS: Readonly<{ budgetMultiplier: bigint; maxUses: number; maxNativeRecipients: number; usdcDecimals: number }>;

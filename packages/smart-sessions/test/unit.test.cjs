@@ -92,3 +92,26 @@ test('canonical deployment data is self-consistent', () => {
   const { factory, contracts } = require('../canonical-deployments.json');
   for (const c of contracts) assert.equal(getCreate2Address(factory, c.salt, keccak256(c.initCode)), c.address, c.name);
 });
+
+test('compileScopeSession: native needs recipients and gets a session-wide ETH budget', () => {
+  const base2 = { account, agent, salt, validUntil: 2_000_000_000 };
+  assert.throws(() => ss.compileScopeSession({ ...base2, scope: 'native', maxAmount: '0.01' }), /recipient/);
+  const c = ss.compileScopeSession({ ...base2, scope: 'native', maxAmount: '0.01', recipients: [recipient] });
+  assert.equal(c.summary.budget, (10n ** 17n).toString()); // default 10 × maxAmount
+  assert.deepEqual(c.session.userOpPolicies.map((p) => p.policy), [ss.ADDRESSES.TIME_FRAME_POLICY, ss.ADDRESSES.USAGE_LIMIT_POLICY, ss.ADDRESSES.VALUE_LIMIT_POLICY]);
+  assert.equal(c.session.actions[0].actionTargetSelector, ss.NATIVE_TRANSFER_SELECTOR);
+  assert.equal(c.permissionId, ss.getPermissionId(c.session));
+});
+
+test('compileScopeSession: erc20 has no ETH budget (UniAction valueLimitPerUse = 0 instead)', () => {
+  const c = ss.compileScopeSession({ account, agent, salt, validUntil: 2_000_000_000, scope: 'erc20', maxAmount: '50',
+    contracts: { usdcToken: token, aavePool: '0x2222222222222222222222222222222222222222' } });
+  assert.ok(!c.session.userOpPolicies.some((p) => p.policy === ss.ADDRESSES.VALUE_LIMIT_POLICY));
+  assert.deepEqual(c.session.actions.map((a) => a.actionTargetSelector), [ss.SCOPE_SELECTORS.transfer, ss.SCOPE_SELECTORS.approve, ss.SCOPE_SELECTORS.deposit]);
+  assert.throws(() => ss.compileScopeSession({ account, agent, salt, validUntil: 2_000_000_000, scope: 'erc20', maxAmount: '50' }), /usdcToken/);
+});
+
+test('zero-valued limits are refused (the policies reject 0 at enable time)', () => {
+  assert.throws(() => ss.policies.valueLimit(0n), /> 0/);
+  assert.throws(() => ss.policies.usageLimit(0n), /> 0/);
+});

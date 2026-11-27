@@ -35,6 +35,35 @@ const permissionId = ss.getPermissionId(session);  // store session + permission
 
 Native transfers use selector `ss.NATIVE_TRANSFER_SELECTOR` (`0xffffffff`) with `valueLimit` / `usageLimit`.
 
+## App scopes → sessions (`compileScopeSession`)
+
+The backend compiles each agent scope into a session. What is enforced on-chain:
+
+| | native | erc20 | uniswap |
+|---|---|---|---|
+| Targets | listed recipients only (1–10) | USDC `transfer`, USDC `approve`, pool `deposit` | router `swapExactETHForTokens` |
+| Per tx | off-chain only (no calldata to inspect) | amount ≤ maxAmount; approve spender = pool; no ETH | value ≤ maxAmount; `to` = account; path = [WETH, USDC] with pinned ABI layout |
+| Cumulative | ETH budget (session-wide) | USDC budget per action (transfer, approve) | ETH budget (session-wide) |
+| Session | expiry (TimeFrame), max user ops (default 50) | same | same |
+
+Defaults: `budget` = 10 × `maxAmount`, `maxUses` = 50. erc20 worst case is 2 × budget (transfer and approve
+have separate budgets). The backend still runs its per-scope shape checks before signing.
+
+## How the apps use it
+
+- **backend** (`apps/backend/src/agents`): `POST /agents` generates the key, compiles the session, checks the
+  canonical contracts' bytecode on the chain, stores the session in `SessionKey.rawPermissions`
+  (no migration), returns `enableCall`/`revokeCall`. `PATCH …/authorize` marks the agent active only if
+  `isPermissionEnabled` is true on-chain. The signer requires the SmartSessions nonce key, mirrors the
+  allowlist off-chain, re-checks `isPermissionEnabled`, and returns the full 98-byte USE signature.
+  Legacy SessionKeyValidator agents keep working unchanged.
+- **chatbot-server**: picks the nonce key and estimation stub from `validatorType`, verifies the returned
+  signature (mode, permissionId, signer) before submitting.
+- **frontend**: one owner user op = install module (first time) + every `enableCall`; revoke uses `revokeCall`.
+  Native scope asks for the recipient allowlist.
+
+Install: `npm ci --omit=dev` in this folder (Dockerfiles do this), then `npm install` in the app.
+
 ## Things that bite (all verified on a local chain)
 
 - **Raw-hash session signatures.** OwnableValidator treats v=27/28 as a signature over the raw hash.
@@ -43,7 +72,8 @@ Native transfers use selector `ss.NATIVE_TRANSFER_SELECTOR` (`0xffffffff`) with 
 - **permissionId ignores policies** (`keccak(validator, initData, salt)`): same agent + salt = same id,
   and actions/policies union. Always a fresh salt.
 - **UniAction needs ≥1 rule**; offsets exclude the selector (`arg(1)` = 0).
-- **Owner enable op is heavy** (~1.4M gas with 2 actions / 6 policies): don't cap callGasLimit at 800k.
+- **Owner enable op is heavy** (1.1–2.1M gas per session): don't cap callGasLimit at 800k.
+- **ValueLimit / UsageLimit reject 0** at enable time; the helpers throw instead.
 - **Estimation:** use the validator-aware stub in `frontend/src/utils/stubSignature.js` /
   `chatbot-server/stubSignature.js` (pass `permissionId`).
 - **SDKs disagree on OwnableValidator**: module-sdk 0.4.0 defaults to `0x2483…Bf06`, abstractjs and
@@ -64,7 +94,9 @@ RPC_URL=... DEPLOYER_KEY=... node packages/smart-sessions/scripts/deploy-canonic
 
 ```
 node --test packages/smart-sessions/test/unit.test.cjs     # encoders vs module-sdk golden vectors
-npx hardhat node &  &&  node packages/smart-sessions/test/e2e.local.cjs   # 21 checks, needs compiled artifacts
+npx hardhat node &
+node packages/smart-sessions/test/e2e.local.cjs    # 21 checks: module mechanics
+node packages/smart-sessions/test/e2e.scopes.cjs   # 29 checks: native / erc20 / uniswap scopes vs the project's mocks
 ```
 
 The e2e test deploys the canonical contracts through the Safe Singleton Factory, your Nexus stack
@@ -76,5 +108,4 @@ ERC-1271 via the session, revoke.
 
 - Off-chain ENABLE mode (owner signs EIP-712, agent enables on first use). Needs FastLZ-compressed
   payloads; on-chain enable via the owner op covers the flow for now.
-- Wiring into `apps/backend` signer, frontend grant UI, chatbot-server.
 - Paymaster userOp policy (`permitPaymaster`).

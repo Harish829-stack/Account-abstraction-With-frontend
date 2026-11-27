@@ -44,7 +44,10 @@ export class AgentsController {
       selector: parseSelector(body.selector),
       validAfter: body.validAfter ? parsePositiveInteger(body.validAfter, "validAfter") : undefined,
       validUntil: body.validUntil ? parsePositiveInteger(body.validUntil, "validUntil") : undefined,
-      txHashInstall: parseOptionalHex(body.txHashInstall, "txHashInstall")
+      txHashInstall: parseOptionalHex(body.txHashInstall, "txHashInstall"),
+      budget: parseOptionalString(body.budget, "budget", 64),
+      maxUses: body.maxUses ? parsePositiveInteger(body.maxUses, "maxUses") : undefined,
+      recipients: body.recipients === undefined ? undefined : parseAddressArray(body.recipients, "recipients")
     });
   }
 

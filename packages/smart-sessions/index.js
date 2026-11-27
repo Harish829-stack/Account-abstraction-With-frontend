@@ -74,9 +74,9 @@ const policies = {
   /** Unrestricted. Not allowed by buildSession unless allowSudo is set. */
   sudo: () => ({ policy: ADDRESSES.SUDO_POLICY, initData: '0x' }),
   /** Cumulative native value across all uses of this action. */
-  valueLimit: (limit) => ({ policy: ADDRESSES.VALUE_LIMIT_POLICY, initData: abi.encode(['uint256'], [BigInt(limit)]) }),
+  valueLimit: (limit) => (BigInt(limit) === 0n ? (() => { throw new Error('valueLimit must be > 0 (the policy rejects 0)'); })() : { policy: ADDRESSES.VALUE_LIMIT_POLICY, initData: abi.encode(['uint256'], [BigInt(limit)]) }),
   /** Max number of uses of this action. */
-  usageLimit: (limit) => ({ policy: ADDRESSES.USAGE_LIMIT_POLICY, initData: solidityPacked(['uint128'], [BigInt(limit)]) }),
+  usageLimit: (limit) => (BigInt(limit) === 0n ? (() => { throw new Error('usageLimit must be > 0 (the policy rejects 0)'); })() : { policy: ADDRESSES.USAGE_LIMIT_POLICY, initData: solidityPacked(['uint128'], [BigInt(limit)]) }),
   /** Unix seconds. validUntil 0 = no end. */
   timeFrame: ({ validUntil, validAfter = 0 }) => ({ policy: ADDRESSES.TIME_FRAME_POLICY, initData: solidityPacked(['uint48', 'uint48'], [validUntil, validAfter]) }),
   /** Cumulative ERC-20 limits for transfer/approve/transferFrom-style calls. */
@@ -236,6 +236,10 @@ function checkCallsAgainstSession(session, calls, account) {
 }
 
 module.exports = {
+  // scopes.js (lazy to avoid a require cycle)
+  get compileScopeSession() { return require('./scopes.js').compileScopeSession; },
+  get SCOPE_SELECTORS() { return require('./scopes.js').SCOPE_SELECTORS; },
+  get SCOPE_DEFAULTS() { return require('./scopes.js').SCOPE_DEFAULTS; },
   ADDRESSES, DEPLOYED_ON, MODULE_TYPE_VALIDATOR, NATIVE_TRANSFER_SELECTOR, SmartSessionMode, ParamCondition,
   policies, arg, randomSalt, buildSession, getPermissionId,
   installSmartSessionsCall, enableSessionsCall, removeSessionCall, encodeExecute,

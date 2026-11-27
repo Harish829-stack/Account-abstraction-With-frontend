@@ -190,6 +190,28 @@ export const ChatbotProvider = ({ children }) => {
         return res.data.agentAddress;
     };
 
+    /**
+     * Smart Sessions agent: the backend generates the key and compiles the scope into an on-chain
+     * session. Returns the full agent, including `enableCall` (to be executed by the owner) and
+     * `permissionId`. extra: { validUntil, budget?, maxUses?, recipients? (native scope) }.
+     */
+    const createSessionAgent = async (scope, maxAmount, name = "", extra = {}) => {
+        const res = await axios.post(`${CHATBOT_API_URL}/api/agent/generate`, {
+            smartAccountAddress,
+            ownerEoa: eoaAddress,
+            chainId: chainId ? chainId.toString() : String(getDefaultChainId()),
+            scope,
+            maxAmount,
+            name,
+            validUntil: extra.validUntil,
+            budget: extra.budget,
+            maxUses: extra.maxUses,
+            recipients: extra.recipients
+        });
+        upsertAgent(res.data);
+        return res.data;
+    };
+
     const authorizeAgent = async (agent) => {
         if (!smartAccountAddress || !agent?.agentAddress) return;
         const res = await axios.patch(`${CHATBOT_API_URL}/api/agent/${smartAccountAddress}/${agent.agentAddress}/authorize`, {
@@ -322,6 +344,7 @@ export const ChatbotProvider = ({ children }) => {
             isAgentConfigured,
             agentStatus,
             generateAgent,
+            createSessionAgent,
             authorizeAgent,
             deleteAgent,
             clearAgents,

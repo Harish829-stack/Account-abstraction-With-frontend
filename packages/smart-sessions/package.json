@@ -7,14 +7,28 @@
   "module": "index.mjs",
   "types": "index.d.ts",
   "exports": {
-    ".": { "types": "./index.d.ts", "import": "./index.mjs", "require": "./index.js", "default": "./index.js" },
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.js",
+      "default": "./index.js"
+    },
     "./canonical-deployments.json": "./canonical-deployments.json"
   },
-  "files": ["index.js", "index.mjs", "index.d.ts", "canonical-deployments.json", "scripts"],
+  "files": [
+    "index.js",
+    "index.mjs",
+    "index.d.ts",
+    "scopes.js",
+    "canonical-deployments.json",
+    "scripts"
+  ],
   "scripts": {
     "test": "node --test test/unit.test.cjs",
-    "test:e2e": "node test/e2e.local.cjs",
+    "test:e2e": "node test/e2e.local.cjs && node test/e2e.scopes.cjs",
     "deploy:canonical": "node scripts/deploy-canonical.cjs"
   },
-  "peerDependencies": { "ethers": "^6.13.0" }
+  "dependencies": {
+    "ethers": "^6.13.0"
+  }
 }

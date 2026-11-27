@@ -19,6 +19,8 @@ const { resolvePaymasterRoute } = require('./paymasterRouter');
 const { toPublicError } = require('./errorTranslator');
 const { isBlockedSelector, isToolAllowed } = require('./securityPolicy');
 const { ActionTag } = require('@aa/action-tags');
+const smartSessions = require('@aa/smart-sessions');
+const { getStubSignature } = require('./stubSignature');
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
 const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
@@ -123,7 +125,14 @@ const publicAgentConfig = (agent) => {
         validUntil: agent.validUntil,
         revoked: status === 'revoked' || Boolean(agent.revoked),
         createdAt: agent.createdAt,
-        authorizedAt: agent.authorizedAt || null
+        authorizedAt: agent.authorizedAt || null,
+        validatorType: agent.validatorType || 'legacy',
+        permissionId: agent.permissionId || null,
+        enableCall: agent.enableCall || null,
+        revokeCall: agent.revokeCall || null,
+        budget: agent.budget || null,
+        maxUses: agent.maxUses || null,
+        recipients: agent.recipients || null
     };
 };
 
@@ -178,7 +187,7 @@ app.post('/health', (req, res) => {
 // Generate an agent keypair for a smart account and set its scope
 app.post('/api/agent/generate', async (req, res) => {
     try {
-        const { smartAccountAddress, scope, maxAmount, name } = req.body;
+        const { smartAccountAddress, scope, maxAmount, name, validUntil, budget, maxUses, recipients } = req.body;
         const chainId = getRequestChainId(req);
         if (!smartAccountAddress || !scope) {
             return res.status(400).json({ error: 'Missing smartAccountAddress or scope' });
@@ -194,7 +203,9 @@ app.post('/api/agent/generate', async (req, res) => {
             : 'Assistant';
         const agent = await agentStoreRequest('post', '/agents', {
             smartAccountAddress, ownerEoa: req.auth.address, chainId,
-            name: agentName, scope, maxAmount: maxAmount || '0'
+            name: agentName, scope, maxAmount: maxAmount || '0',
+            // Smart Sessions: the backend compiles these into the on-chain session
+            validUntil, budget, maxUses, recipients
         });
         if (!agent) return res.status(503).json({ error: 'The signing service is unavailable.' });
         res.json(publicAgentConfig(agent));
@@ -661,9 +672,18 @@ app.post('/api/chat', async (req, res) => {
             chainProvider
         );
         
+        const isSmartSessionAgent = config.validatorType === 'smart-sessions';
+        const sessionInfo = isSmartSessionAgent
+            ? { validatorType: 'smart-sessions', permissionId: config.permissionId }
+            : { validatorType: 'legacy' };
+        if (isSmartSessionAgent && !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
+            return res.status(500).json({ code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
+        }
         let baseNonce;
         try {
-            baseNonce = await entryPoint.getNonce(smartAccountAddress, getNonceForValidator(process.env.SESSION_KEY_VALIDATOR));
+            baseNonce = await entryPoint.getNonce(smartAccountAddress, isSmartSessionAgent
+                ? smartSessions.smartSessionsNonceKey()
+                : getNonceForValidator(process.env.SESSION_KEY_VALIDATOR));
         } catch (e) {
             return res.status(500).json({ code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
         }
@@ -699,10 +719,12 @@ app.post('/api/chat', async (req, res) => {
 
                 // Build a throwaway op for estimation (no paymaster, dummy sig)
                 const dummyNonce = baseNonce;
-                const dummySig = ethers.hexlify(ethers.concat([
-                    agentWallet.address,
-                    '0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c'
-                ]));
+                const dummySig = isSmartSessionAgent
+                    ? getStubSignature({ nonce: dummyNonce }, { permissionId: config.permissionId })
+                    : ethers.hexlify(ethers.concat([
+                        agentWallet.address,
+                        '0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c'
+                    ]));
                 const dummyOp = {
                     sender: smartAccountAddress,
                     nonce: '0x' + dummyNonce.toString(16),
@@ -776,7 +798,8 @@ app.post('/api/chat', async (req, res) => {
                     process.env.SESSION_KEY_VALIDATOR,
                     currentNonce,
                     bundlerUrl,
-                    paymasterRoute   // Route A → paymaster fields set; Route B/null → 0x
+                    paymasterRoute,  // Route A → paymaster fields set; Route B/null → 0x
+                    sessionInfo
                 );
                 
                 // Wait for the UserOp to be completely mined before sending the next one

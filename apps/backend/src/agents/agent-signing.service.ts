@@ -4,6 +4,7 @@ import { AuthRepository } from "../auth/auth.repository";
 import { jsonRpcCall } from "../common/json-rpc";
 import { AgentKeysService } from "./agent-keys.service";
 import { AgentsRepository } from "./agents.repository";
+import { claimsSmartSession, isPermissionEnabled, readSmartSessionRecord, ss } from "./smart-sessions";
 
 const EXECUTE = new Interface(["function execute(bytes32 mode,bytes executionCalldata)"]);
 const TOKEN = new Interface(["function transfer(address,uint256)", "function approve(address,uint256)"]);
@@ -18,6 +19,22 @@ const VALIDATOR = new Interface([
 
 type Call = { target: string; value: bigint; data: string };
 
+/** Decodes ERC-7579 execute() single/batch calldata (default exec type only). Throws on anything else. */
+export function decodeExecution(callData: string): Call[] {
+  const [mode, execution] = EXECUTE.decodeFunctionData("execute", callData);
+  if (mode === `0x${"00".repeat(32)}`) {
+    if (getBytes(execution).length < 52) throw new Error("Invalid execution");
+    return [{ target: `0x${execution.slice(2, 42)}`, value: BigInt(`0x${execution.slice(42, 106)}`), data: `0x${execution.slice(106)}` }];
+  }
+  if (mode === `0x01${"00".repeat(31)}`) {
+    const [decoded] = AbiCoder.defaultAbiCoder().decode(["tuple(address target,uint256 value,bytes callData)[]"], execution);
+    return Array.from(decoded, (call: { target: string; value: bigint; callData: string }) => ({
+      target: call.target, value: call.value, data: call.callData
+    }));
+  }
+  throw new Error("Unsupported execution mode");
+}
+
 // Independent of the model and chatbot: a signing request must match an enabled tool's exact shape.
 export function assertAgentExecution(
   callData: string,
@@ -27,17 +44,7 @@ export function assertAgentExecution(
   contracts: Record<string, string>
 ): void {
   try {
-    const [mode, execution] = EXECUTE.decodeFunctionData("execute", callData);
-    let calls: Call[];
-    if (mode === `0x${"00".repeat(32)}`) {
-      if (getBytes(execution).length < 52) throw new Error("Invalid execution");
-      calls = [{ target: `0x${execution.slice(2, 42)}`, value: BigInt(`0x${execution.slice(42, 106)}`), data: `0x${execution.slice(106)}` }];
-    } else if (mode === `0x01${"00".repeat(31)}`) {
-      const [decoded] = AbiCoder.defaultAbiCoder().decode(["tuple(address target,uint256 value,bytes callData)[]"], execution);
-      calls = Array.from(decoded, (call: { target: string; value: bigint; callData: string }) => ({
-        target: call.target, value: call.value, data: call.callData
-      }));
-    } else throw new Error("Unsupported execution mode");
+    const calls = decodeExecution(callData);
     const same = (left: string, right?: string) => Boolean(right) && left.toLowerCase() === right?.toLowerCase();
     if (scope === "native" && calls.length === 1) {
       const call = calls[0];
@@ -83,7 +90,13 @@ export class AgentSigningService {
       throw new ForbiddenException("An active agent is required for signing");
     }
     const chain = await this.repository.findChain(chainId);
-    const validator = (await this.repository.findSharedContract("SESSION_KEY_VALIDATOR"))?.address || process.env.SESSION_KEY_VALIDATOR;
+    const session = readSmartSessionRecord(agent.rawPermissions);
+    if (!session && claimsSmartSession(agent.rawPermissions)) {
+      throw new ForbiddenException("Stored agent session failed its integrity check");
+    }
+    const validator = session
+      ? ss.ADDRESSES.SMART_SESSIONS
+      : (await this.repository.findSharedContract("SESSION_KEY_VALIDATOR"))?.address || process.env.SESSION_KEY_VALIDATOR;
     const entryPoint = (await this.repository.findSharedContract("ENTRY_POINT"))?.address || process.env.ENTRY_POINT;
     if (!chain?.rpcUrl || !chain.isActive || chain.viewOnly || !validator || !entryPoint) {
       throw new ServiceUnavailableException("Signing chain is not configured");
@@ -106,8 +119,23 @@ export class AgentSigningService {
     }
     const contracts = Object.fromEntries(chain.contracts.map((contract) => [contract.key, contract.address]));
     assertAgentExecution(String(input.callData), accountAddress, agent.scope, agent.maxAmount || "0", contracts);
+    if (session) {
+      // Mirror of the on-chain allowlist: fail here with a clear reason instead of an AA23 revert.
+      const problems = ss.checkCallsAgainstSession(session.session,
+        decodeExecution(String(input.callData)).map((c) => ({ to: c.target, value: c.value, data: c.data })), accountAddress);
+      if (problems.length > 0) throw new ForbiddenException("Signing request is outside the agent's permitted actions");
+    }
     const rpcChain = await jsonRpcCall<string>(chain.rpcUrl, "eth_chainId", []);
     if (!rpcChain || BigInt(rpcChain) !== BigInt(chainId)) throw new ServiceUnavailableException("Signing RPC chain mismatch");
+    if (session) {
+      if (!await isPermissionEnabled(chain.rpcUrl, session.permissionId, accountAddress)) {
+        throw new ForbiddenException("Agent is not active on-chain");
+      }
+      const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
+      const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
+      // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
+      return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)) };
+    }
     const onchain = await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [{
       to: validator, data: VALIDATOR.encodeFunctionData("sessionKeys", [agentAddress, accountAddress])
     }, "latest"]);
@@ -115,12 +143,17 @@ export class AgentSigningService {
     if (!policy.enabled || policy.validAfter > BigInt(now) || (policy.validUntil !== 0n && policy.validUntil <= BigInt(now))) {
       throw new ForbiddenException("Agent is not active on-chain");
     }
+    const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
+    const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
+    return { signature: await wallet.signMessage(getBytes(hash)) };
+  }
+
+  private async userOpHash(rpcUrl: string, entryPoint: string, input: Record<string, unknown>): Promise<string> {
     const packed = { ...input, signature: "0x" };
-    const result = await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [{
+    const result = await jsonRpcCall<string>(rpcUrl, "eth_call", [{
       to: entryPoint, data: ENTRY_POINT.encodeFunctionData("getUserOpHash", [packed])
     }, "latest"]);
     const [hash] = ENTRY_POINT.decodeFunctionResult("getUserOpHash", result || "0x");
-    const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
-    return { signature: await wallet.signMessage(getBytes(hash)) };
+    return hash;
   }
 }
