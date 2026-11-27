@@ -1,6 +1,7 @@
 // Shared harness for the local end-to-end tests (e2e.local.cjs, e2e.scopes.cjs).
-// Deploys EntryPoint v0.7 and the canonical SmartSessions contracts (via the Safe Singleton Factory,
-// exactly as on mainnet) plus the project's Nexus stack, on any dev chain (default http://127.0.0.1:8545).
+// Deploys EntryPoint v0.7, the canonical SmartSessions contracts (Safe Singleton Factory) and the official
+// Biconomy Nexus 1.3.3 stack (deterministic deployer, nexus-deployments.json) at their mainnet addresses,
+// on any dev chain (default http://127.0.0.1:8545).
 //
 // Env overrides: RPC_URL, ARTIFACTS_DIR (repo artifacts/contracts), ENTRYPOINT_ARTIFACT.
 const path = require('path');
@@ -8,6 +9,8 @@ const { ethers } = require('ethers');
 const fs = require('fs');
 const ss = require('..');
 const { factory: SAFE_FACTORY, contracts: CANON } = require('../canonical-deployments.json');
+const { factory: ARACHNID, contracts: NEXUS_CONTRACTS } = require('../nexus-deployments.json');
+const nx = require('../nexus.js');
 const REPO = path.resolve(__dirname, '../../..');
 const ART = process.env.ARTIFACTS_DIR ?? path.join(REPO, 'artifacts/contracts');
 const EP_ART = process.env.ENTRYPOINT_ARTIFACT ?? path.join(REPO, 'node_modules/@account-abstraction/contracts/artifacts/EntryPoint.json');
@@ -27,14 +30,14 @@ async function setup() {
   }
   if ((await provider.getCode(SAFE_FACTORY)) === '0x') await provider.send('hardhat_setCode', [SAFE_FACTORY, SAFE_FACTORY_CODE]);
   for (const c of CANON) if ((await provider.getCode(c.address)) === '0x') await (await funder.sendTransaction({ to: SAFE_FACTORY, data: ethers.concat([c.salt, c.initCode]) })).wait();
-  // the project's stack, as scripts/deployNexus.ts does it
-  const signerAddr = await funder.getAddress();
-  const k1 = await deploy(load(path.join(ART, 'modules/validators/K1Validator.sol/K1Validator.json')));
-  const impl = await deploy(load(path.join(ART, 'Nexus.sol/Nexus.json')), [ss.ADDRESSES.ENTRY_POINT_V07, k1, signerAddr]);
-  const skv = await deploy(load(path.join(ART, 'SessionKeyValidator.sol/SessionKeyValidator.json')));
-  const boot = await deploy(load(path.join(ART, 'utils/NexusBootstrap.sol/NexusBootstrap.json')), [skv, '0x']);
-  const factory = await deploy(load(path.join(ART, 'factory/K1ValidatorFactory.sol/K1ValidatorFactory.json')), [impl, signerAddr, k1, boot, ethers.ZeroAddress]);
-  return { factory, tokenArt: load(path.join(ART, 'mocks/MockToken.sol/MockToken.json')) };
+  // official Nexus 1.3.3 at its canonical addresses
+  if ((await provider.getCode(ARACHNID)) === '0x') await provider.send('hardhat_setCode', [ARACHNID, SAFE_FACTORY_CODE]);
+  for (const c of NEXUS_CONTRACTS) {
+    if ((await provider.getCode(c.address)) !== '0x') continue;
+    const r = await (await funder.sendTransaction({ to: ARACHNID, data: ethers.concat([c.salt, c.initCode]), gasLimit: 15_000_000n })).wait();
+    if ((await provider.getCode(c.address, r.blockNumber)) === '0x') throw new Error(`${c.name} did not deploy at ${c.address}`);
+  }
+  return { factory: nx.NEXUS.FACTORY, tokenArt: load(path.join(ART, 'mocks/MockToken.sol/MockToken.json')) };
 }
 const EP = new ethers.Contract(ss.ADDRESSES.ENTRY_POINT_V07, [
   'function handleOps((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature)[] ops,address beneficiary)',
@@ -67,12 +70,12 @@ function expect(name, res, wantOk) { const pass = res.ok === wantOk; results.pus
 
 const ownerSigner = (owner) => async (h) => owner.signMessage(ethers.getBytes(h));
 const agentSigner = (agent, pid) => async (h) => ss.encodeUseSignature(pid, await ss.signUserOpHashForSession(h, agent));
-async function newAccount(factoryAddr, owner, eth = '5') {
-  const fac = new ethers.Contract(factoryAddr, ['function createAccount(address,uint256,address[],uint8) payable returns (address)', 'function computeAccountAddress(address,uint256,address[],uint8) view returns (address)'], funder);
-  const account = await fac.computeAccountAddress(owner.address, 1, [], 0);
-  await (await fac.createAccount(owner.address, 1, [], 0)).wait();
+async function newAccount(_factoryAddr, owner, eth = '5') {
+  const account = await nx.computeAccountAddress(provider, owner.address, 1n);
+  const { factory, factoryData } = nx.getFactoryArgs(owner.address, 1n);
+  await (await funder.sendTransaction({ to: factory, data: factoryData })).wait();
   await (await funder.sendTransaction({ to: account, value: ethers.parseEther(eth) })).wait();
   return account;
 }
 function summary() { console.log(`\n${results.filter(Boolean).length}/${results.length} checks passed`); process.exit(results.every(Boolean) ? 0 : 1); }
-module.exports = { ethers, ss, provider, funder, bundler, EP, setup, sendOp, expect, results, ownerSigner, agentSigner, newAccount, summary, load, ART, deploy };
+module.exports = { nx, ethers, ss, provider, funder, bundler, EP, setup, sendOp, expect, results, ownerSigner, agentSigner, newAccount, summary, load, ART, deploy };

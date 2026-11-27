@@ -5,7 +5,6 @@ import { AgentKeysService } from "./agent-keys.service";
 import {
   SMART_SESSIONS_VALIDATOR,
   assertCanonicalContracts,
-  claimsSmartSession,
   isPermissionEnabled,
   readSmartSessionRecord,
   requireEnabled,
@@ -83,19 +82,15 @@ export class AgentsService {
     const existing = await this.agentsRepository.findAgent(account.id, input.agentAddress);
     if (!existing) throw new NotFoundException("Agent not found");
     const record = readSmartSessionRecord(existing.rawPermissions);
-    if (!record && claimsSmartSession(existing.rawPermissions)) {
-      throw new BadRequestException("Stored agent session failed its integrity check");
-    }
-    if (record) {
-      // Never trust the client: the session must be enabled on-chain for this exact permissionId.
-      const chain = await this.agentsRepository.findChain(input.chainId);
-      if (!chain?.rpcUrl) throw new ServiceUnavailableException("Chain is not available for agents");
-      if (existing.revoked || !existing.privateKey) throw new BadRequestException("Revoked agents cannot be re-authorized; create a new one");
-      requireEnabled(await isPermissionEnabled(chain.rpcUrl, record.permissionId, input.smartAccountAddress));
-      const agent = await this.agentsRepository.activateSmartSessionAgent(account.id, input.agentAddress, input.txHashInstall);
-      return this.serialize(agent);
-    }
-    const agent = await this.agentsRepository.authorizeAgent(input, account.id);
+    // Nexus 1.3.3: only SmartSessions agents exist. Anything else (retired SessionKeyValidator rows,
+    // tampered rows) can never be authorized.
+    if (!record) throw new BadRequestException("Stored agent session failed its integrity check");
+    // Never trust the client: the session must be enabled on-chain for this exact permissionId.
+    const chain = await this.agentsRepository.findChain(input.chainId);
+    if (!chain?.rpcUrl) throw new ServiceUnavailableException("Chain is not available for agents");
+    if (existing.revoked || !existing.privateKey) throw new BadRequestException("Revoked agents cannot be re-authorized; create a new one");
+    requireEnabled(await isPermissionEnabled(chain.rpcUrl, record.permissionId, input.smartAccountAddress));
+    const agent = await this.agentsRepository.activateSmartSessionAgent(account.id, input.agentAddress, input.txHashInstall);
     return this.serialize(agent);
   }
 
@@ -120,11 +115,8 @@ export class AgentsService {
 
   async syncAgents(input: SyncAgentsInput): Promise<AgentResponse[]> {
     const account = await this.requireAccount(input.smartAccountAddress, input.chainId);
-    const agents = await this.agentsRepository.reconcileAgentsWithChain(
-      account.id,
-      input.moduleInstalled,
-      input.activeAgentAddresses
-    );
+    // moduleInstalled / activeAgentAddresses come from the retired SessionKeyValidator view and are ignored.
+    const agents = await this.agentsRepository.reconcileAgentsWithChain(account.id);
     return agents.map((agent) => this.serialize(agent));
   }
 
@@ -167,7 +159,9 @@ export class AgentsService {
       budget: record.summary.budget,
       maxUses: record.summary.maxUses,
       recipients: record.recipients
-    } : { validatorType: "legacy" as const };
+    } : { validatorType: "smart-sessions" as const };
+    // Retired SessionKeyValidator rows (no session record) can never sign: always report them revoked.
+    const usable = Boolean(record);
     return {
       ...smart,
       agentAddress: agent.keyAddress,
@@ -179,9 +173,9 @@ export class AgentsService {
       selector: agent.selector,
       validAfter: agent.validAfter,
       validUntil: agent.validUntil,
-      authorized: status === "active",
-      status: status as InternalAgentResponse["status"],
-      revoked: agent.revoked,
+      authorized: usable && status === "active",
+      status: (usable ? status : "revoked") as InternalAgentResponse["status"],
+      revoked: usable ? agent.revoked : true,
       txHashInstall: agent.txHashInstall || undefined,
       txHashRevoke: agent.txHashRevoke || undefined,
       createdAt: agent.createdAt.toISOString(),

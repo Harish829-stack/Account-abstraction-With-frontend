@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
+import { CANONICAL_SHARED_CONTRACTS, RETIRED_SHARED_CONTRACT_KEYS, withCanonicalSharedContracts } from "../config/nexus-contracts";
 import type { ChainContractKey, SerializedChainConfig } from "../config/config.types";
 import { ConfigService } from "../config/config.service";
 import { AdminRepository } from "./admin.repository";
@@ -38,7 +39,7 @@ export class AdminService {
 
     return {
       chains: chains.map((chain) => this.serializeChain(chain)),
-      sharedContracts: Object.fromEntries(shared.map((contract) => [contract.key, contract.address]))
+      sharedContracts: withCanonicalSharedContracts(Object.fromEntries(shared.map((contract) => [contract.key, contract.address])))
     };
   }
 
@@ -64,9 +65,13 @@ export class AdminService {
   }
 
   async updateSharedContracts(contracts: Record<string, string>): Promise<Record<string, string>> {
+    const fixed = Object.keys(contracts).filter((key) => key in CANONICAL_SHARED_CONTRACTS || RETIRED_SHARED_CONTRACT_KEYS.has(key));
+    if (fixed.length > 0) {
+      throw new BadRequestException(`These contracts are fixed by the Nexus 1.3.3 / SmartSessions deployment and cannot be changed: ${fixed.join(", ")}`);
+    }
     const shared = await this.adminRepository.upsertSharedContracts(contracts);
     await this.configService.invalidateConfigCache();
-    return Object.fromEntries(shared.map((contract) => [contract.key, contract.address]));
+    return withCanonicalSharedContracts(Object.fromEntries(shared.map((contract) => [contract.key, contract.address])));
   }
 
   private serializeChain(chain: ChainRecord): SerializedChainConfig {

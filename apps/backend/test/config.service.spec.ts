@@ -1,4 +1,5 @@
 import { Test } from "@nestjs/testing";
+import { CANONICAL_SHARED_CONTRACTS } from "../src/config/nexus-contracts";
 import { ConfigService } from "../src/config/config.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { RedisService } from "../src/redis/redis.service";
@@ -38,7 +39,9 @@ describe("ConfigService", () => {
             },
             sharedContract: {
               findMany: jest.fn().mockResolvedValue([
-                { key: "ENTRY_POINT", address: "0x0000000000000000000000000000000000000002" }
+                { key: "ENTRY_POINT", address: "0x0000000000000000000000000000000000000002" },
+                { key: "SESSION_KEY_VALIDATOR", address: "0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323" },
+                { key: "WEBAUTHN_VALIDATOR", address: "0x0000000000000000000000000000000000000004" }
               ])
             }
           }
@@ -63,8 +66,10 @@ describe("ConfigService", () => {
           }
         })
       ],
+      // Nexus 1.3.3 / SmartSessions addresses are forced; stale and retired rows never leak through.
       sharedContracts: {
-        ENTRY_POINT: "0x0000000000000000000000000000000000000002"
+        ...CANONICAL_SHARED_CONTRACTS,
+        WEBAUTHN_VALIDATOR: "0x0000000000000000000000000000000000000004"
       }
     });
   });

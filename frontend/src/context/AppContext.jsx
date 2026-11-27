@@ -211,8 +211,8 @@ export const AppProvider = ({ children }) => {
           }
           return;
         }
-        const factoryAddress = SHARED_CONTRACTS.FACTORY;
-        const predicted = await predictSmartAccountAddress(eoaAddress, provider, factoryAddress);
+        // Official Nexus 1.3.3 factory (canonical address on every chain)
+        const predicted = await predictSmartAccountAddress(eoaAddress, provider);
         if (!active || !predicted) return;
 
         setSmartAccountAddress(predicted);
@@ -786,7 +786,6 @@ export const AppProvider = ({ children }) => {
 
     moduleRefreshInFlightRef.current = (async () => {
       const envConfig = _env || {
-        SESSION_KEY_VALIDATOR:     SHARED_CONTRACTS.SESSION_KEY_VALIDATOR,
         SOCIAL_RECOVERY_VALIDATOR: SHARED_CONTRACTS.SOCIAL_RECOVERY_VALIDATOR,
         WEBAUTHN_VALIDATOR:        SHARED_CONTRACTS.WEBAUTHN_VALIDATOR,
       };

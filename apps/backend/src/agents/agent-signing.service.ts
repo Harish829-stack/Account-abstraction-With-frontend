@@ -4,7 +4,7 @@ import { AuthRepository } from "../auth/auth.repository";
 import { jsonRpcCall } from "../common/json-rpc";
 import { AgentKeysService } from "./agent-keys.service";
 import { AgentsRepository } from "./agents.repository";
-import { claimsSmartSession, isPermissionEnabled, readSmartSessionRecord, ss } from "./smart-sessions";
+import { isPermissionEnabled, readSmartSessionRecord, ss } from "./smart-sessions";
 
 const EXECUTE = new Interface(["function execute(bytes32 mode,bytes executionCalldata)"]);
 const TOKEN = new Interface(["function transfer(address,uint256)", "function approve(address,uint256)"]);
@@ -12,9 +12,6 @@ const DEPOSIT = new Interface(["function deposit(uint256)"]);
 const SWAP = new Interface(["function swapExactETHForTokens(uint256,address[],address,uint256)"]);
 const ENTRY_POINT = new Interface([
   "function getUserOpHash((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature)) view returns (bytes32)"
-]);
-const VALIDATOR = new Interface([
-  "function sessionKeys(address,address) view returns (address target,bytes4 selector,uint256 maxValue,uint48 validAfter,uint48 validUntil,bool enabled,uint256 maxUses,uint256 uses)"
 ]);
 
 type Call = { target: string; value: bigint; data: string };
@@ -90,15 +87,13 @@ export class AgentSigningService {
       throw new ForbiddenException("An active agent is required for signing");
     }
     const chain = await this.repository.findChain(chainId);
+    // Nexus 1.3.3: every agent is a SmartSessions session. Rows without a valid session record
+    // (retired SessionKeyValidator agents, or tampered rows) can never sign.
     const session = readSmartSessionRecord(agent.rawPermissions);
-    if (!session && claimsSmartSession(agent.rawPermissions)) {
-      throw new ForbiddenException("Stored agent session failed its integrity check");
-    }
-    const validator = session
-      ? ss.ADDRESSES.SMART_SESSIONS
-      : (await this.repository.findSharedContract("SESSION_KEY_VALIDATOR"))?.address || process.env.SESSION_KEY_VALIDATOR;
-    const entryPoint = (await this.repository.findSharedContract("ENTRY_POINT"))?.address || process.env.ENTRY_POINT;
-    if (!chain?.rpcUrl || !chain.isActive || chain.viewOnly || !validator || !entryPoint) {
+    if (!session) throw new ForbiddenException("Stored agent session failed its integrity check");
+    const validator = ss.ADDRESSES.SMART_SESSIONS;
+    const entryPoint = ss.NEXUS.ENTRY_POINT_V07;
+    if (!chain?.rpcUrl || !chain.isActive || chain.viewOnly) {
       throw new ServiceUnavailableException("Signing chain is not configured");
     }
     if (typeof input.sender !== "string" || input.sender.toLowerCase() !== accountAddress.toLowerCase() || input.initCode !== "0x") {
@@ -119,33 +114,19 @@ export class AgentSigningService {
     }
     const contracts = Object.fromEntries(chain.contracts.map((contract) => [contract.key, contract.address]));
     assertAgentExecution(String(input.callData), accountAddress, agent.scope, agent.maxAmount || "0", contracts);
-    if (session) {
-      // Mirror of the on-chain allowlist: fail here with a clear reason instead of an AA23 revert.
-      const problems = ss.checkCallsAgainstSession(session.session,
-        decodeExecution(String(input.callData)).map((c) => ({ to: c.target, value: c.value, data: c.data })), accountAddress);
-      if (problems.length > 0) throw new ForbiddenException("Signing request is outside the agent's permitted actions");
-    }
+    // Mirror of the on-chain allowlist: fail here with a clear reason instead of an AA23 revert.
+    const problems = ss.checkCallsAgainstSession(session.session,
+      decodeExecution(String(input.callData)).map((c) => ({ to: c.target, value: c.value, data: c.data })), accountAddress);
+    if (problems.length > 0) throw new ForbiddenException("Signing request is outside the agent's permitted actions");
     const rpcChain = await jsonRpcCall<string>(chain.rpcUrl, "eth_chainId", []);
     if (!rpcChain || BigInt(rpcChain) !== BigInt(chainId)) throw new ServiceUnavailableException("Signing RPC chain mismatch");
-    if (session) {
-      if (!await isPermissionEnabled(chain.rpcUrl, session.permissionId, accountAddress)) {
-        throw new ForbiddenException("Agent is not active on-chain");
-      }
-      const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
-      const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
-      // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
-      return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)) };
-    }
-    const onchain = await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [{
-      to: validator, data: VALIDATOR.encodeFunctionData("sessionKeys", [agentAddress, accountAddress])
-    }, "latest"]);
-    const policy = VALIDATOR.decodeFunctionResult("sessionKeys", onchain || "0x");
-    if (!policy.enabled || policy.validAfter > BigInt(now) || (policy.validUntil !== 0n && policy.validUntil <= BigInt(now))) {
+    if (!await isPermissionEnabled(chain.rpcUrl, session.permissionId, accountAddress)) {
       throw new ForbiddenException("Agent is not active on-chain");
     }
     const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
     const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
-    return { signature: await wallet.signMessage(getBytes(hash)) };
+    // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
+    return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)) };
   }
 
   private async userOpHash(rpcUrl: string, entryPoint: string, input: Record<string, unknown>): Promise<string> {

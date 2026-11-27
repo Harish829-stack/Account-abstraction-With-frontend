@@ -45,7 +45,7 @@ export class AgentKeysService {
         return wallet;
       } finally { plaintext.fill(0); }
     } catch {
-      throw new ServiceUnavailableException("Agent key is unavailable; revoke and recreate legacy agents");
+      throw new ServiceUnavailableException("Agent key is unavailable; revoke and recreate the agent");
     }
   }
 }

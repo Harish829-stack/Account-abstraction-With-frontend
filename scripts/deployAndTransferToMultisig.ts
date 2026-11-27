@@ -63,17 +63,13 @@ async function main() {
   // 4. Transfer Ownership of AA Contracts to the Multisig
   // ---------------------------------------------------------
   // Update these addresses from your deployed AA environment
-  const AA_FACTORY_ADDRESS = process.env.FACTORY_ADDRESS || "0x7C5f2728Fb4EDA8210e11afD9D8675fd35942c0A";
+  // The account factory is Biconomy's official Nexus 1.3.3 factory: it is not owned by us, so only the
+  // Paymaster is transferred.
 
   // NOTE: You didn't provide the Paymaster address in your snippet. 
   // Replace this with your actual Paymaster address:
   const PAYMASTER_ADDRESS = process.env.PAYMASTER_ADDRESS || "0xYOUR_PAYMASTER_ADDRESS_HERE";
 
-  console.log("Transferring ownership of AA Factory...");
-  const K1Factory = await ethers.getContractAt("K1ValidatorFactory", AA_FACTORY_ADDRESS);
-  const tx1 = await K1Factory.transferOwnership(multisigProxyAddress);
-  await tx1.wait();
-  console.log("✅ AA Factory ownership transferred to Multisig!");
 
   // Uncomment and configure this when you have your Paymaster address ready:
   /*

@@ -1,7 +1,8 @@
+import { readSmartSessionRecord } from "./smart-sessions";
 import type { Prisma } from "@prisma/client";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import type { AuthorizeAgentInput, CreateAgentInput, RevokeAgentInput } from "./agents.types";
+import type { CreateAgentInput, RevokeAgentInput } from "./agents.types";
 
 @Injectable()
 export class AgentsRepository {
@@ -80,27 +81,6 @@ export class AgentsRepository {
     });
   }
 
-  authorizeAgent(input: AuthorizeAgentInput, smartAccountId: number) {
-    return this.prisma.sessionKey.update({
-      where: { smartAccountId_keyAddress: { smartAccountId, keyAddress: input.agentAddress } },
-      data: {
-        status: "active",
-        revoked: false,
-        target: input.target || undefined,
-        selector: input.selector || undefined,
-        allowedTargets: input.target ? [input.target] : undefined,
-        maxValueWei: input.maxValueWei || undefined,
-        validAfter: input.validAfter,
-        validUntil: input.validUntil,
-        txHashInstall: input.txHashInstall,
-        authorizedAt: new Date(),
-        revokedAt: null,
-        txHashRevoke: null,
-        rawPermissions: this.toRawPermissions(input)
-      }
-    });
-  }
-
   revokeAgent(input: RevokeAgentInput, smartAccountId: number) {
     return this.prisma.sessionKey.update({
       where: { smartAccountId_keyAddress: { smartAccountId, keyAddress: input.agentAddress } },
@@ -127,61 +107,30 @@ export class AgentsRepository {
     });
   }
 
-  async reconcileAgentsWithChain(
-    smartAccountId: number,
-    moduleInstalled: boolean,
-    activeAgentAddresses: string[]
-  ) {
+  /**
+   * Nexus 1.3.3: every usable agent is a SmartSessions session, so only expiry is reconciled here
+   * (on-chain enablement is checked at signing time with isPermissionEnabled). Rows from the retired
+   * SessionKeyValidator are revoked and their keys wiped.
+   */
+  async reconcileAgentsWithChain(smartAccountId: number) {
     const now = new Date();
     const nowSeconds = Math.floor(now.getTime() / 1000);
-    const activeSet = new Set(activeAgentAddresses.map((address) => address.toLowerCase()));
 
     return this.prisma.$transaction(async (tx) => {
       const agents = await tx.sessionKey.findMany({ where: { smartAccountId } });
 
       for (const agent of agents) {
-        // The legacy SessionKeyValidator view says nothing about Smart Sessions agents; only expiry applies to them.
-        if ((agent.rawPermissions as { validatorType?: string } | null)?.validatorType === "smart-sessions") {
-          if (agent.validUntil > 0 && agent.validUntil < nowSeconds && !agent.revoked && agent.status !== "expired") {
-            await tx.sessionKey.update({ where: { id: agent.id }, data: { status: "expired", privateKey: null } });
+        if (!readSmartSessionRecord(agent.rawPermissions)) {
+          if (!agent.revoked || agent.privateKey) {
+            await tx.sessionKey.update({
+              where: { id: agent.id },
+              data: { status: "revoked", revoked: true, privateKey: null, revokedAt: agent.revokedAt || now }
+            });
           }
           continue;
         }
-        const isObservedActive = activeSet.has(agent.keyAddress.toLowerCase());
-        const isExpired = agent.validUntil > 0 && agent.validUntil < nowSeconds;
-
-        if (!moduleInstalled || (!isObservedActive && agent.status === "active" && !agent.revoked)) {
-          await tx.sessionKey.update({
-            where: { id: agent.id },
-            data: {
-              status: "revoked",
-              revoked: true,
-              privateKey: null,
-              revokedAt: agent.revokedAt || now
-            }
-          });
-          continue;
-        }
-
-        if (isExpired && !agent.revoked) {
-          await tx.sessionKey.update({
-            where: { id: agent.id },
-            data: {
-              status: "expired",
-              privateKey: null
-            }
-          });
-          continue;
-        }
-
-        if (isObservedActive && !agent.revoked && agent.status !== "active") {
-          await tx.sessionKey.update({
-            where: { id: agent.id },
-            data: {
-              status: "active",
-              authorizedAt: agent.authorizedAt || now
-            }
-          });
+        if (agent.validUntil > 0 && agent.validUntil < nowSeconds && !agent.revoked && agent.status !== "expired") {
+          await tx.sessionKey.update({ where: { id: agent.id }, data: { status: "expired", privateKey: null } });
         }
       }
 
@@ -205,7 +154,7 @@ export class AgentsRepository {
     });
   }
 
-  private toRawPermissions(input: Partial<CreateAgentInput | AuthorizeAgentInput>) {
+  private toRawPermissions(input: Partial<CreateAgentInput>) {
     return {
       scope: "scope" in input ? input.scope : undefined,
       target: input.target,

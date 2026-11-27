@@ -22,7 +22,7 @@ const stackTabs = [
     body: "Install and remove modules at runtime with no redeployment. Validators authorize UserOps, executors perform actions, hooks run before and after, and fallbacks extend the interface.",
     pills: ["Validators", "Executors", "Hooks", "Fallbacks", "Plug & Play", "No Migration", "Composable"],
     file: "IModule.ts",
-    code: `// Install a validator module\naccount.installModule({\n  moduleType: ModuleType.Validator,\n  module: SESSION_KEY_VALIDATOR,\n  initData: encodeAbiParameters([\n    { name: 'validUntil', type: 'uint48' },\n    { name: 'validAfter', type: 'uint48' },\n    { name: 'sessionKey', type: 'address' },\n  ], [expiry, 0, signerAddress])\n})`,
+    code: `// Install a validator module\naccount.installModule({\n  moduleType: ModuleType.Validator,\n  module: SMART_SESSIONS,\n  initData: encodeAbiParameters([\n    { name: 'validUntil', type: 'uint48' },\n    { name: 'validAfter', type: 'uint48' },\n    { name: 'sessionKey', type: 'address' },\n  ], [expiry, 0, signerAddress])\n})`,
   },
   {
     label: "Bundler",

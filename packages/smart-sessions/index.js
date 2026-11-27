@@ -1,6 +1,7 @@
 'use strict';
 // @aa/smart-sessions — thin, dependency-light helpers for the canonical ERC-7579
-// SmartSessions v1 module (Rhinestone x Biconomy) on our Nexus 1.2.1 accounts.
+// SmartSessions v1 module (Rhinestone x Biconomy) on official Biconomy Nexus 1.3.3 accounts
+// (account helpers live in ./nexus.js and are re-exported here).
 //
 // Design choices (see claude/smart-sessions-implementation-plan.md in the project):
 // - Sessions are enabled ON-CHAIN by an owner-signed user op (enableSessions), then
@@ -197,7 +198,7 @@ function encodeExecute(calls) {
 }
 
 // ---------- agent side ----------
-/** Nexus 1.2.x nonce key: [3 bytes batch][1 byte mode=0x00 validate][20 bytes validator]. */
+/** Nexus 1.3.3 nonce key: [3 bytes batch][1 byte mode=0x00 validate][20 bytes validator]. */
 function smartSessionsNonceKey(batchId = 0n) {
   return (BigInt(batchId) << 168n) | BigInt(ADDRESSES.SMART_SESSIONS);
 }
@@ -235,7 +236,11 @@ function checkCallsAgainstSession(session, calls, account) {
   return problems;
 }
 
+const nexus = require('./nexus.js');
+
 module.exports = {
+  // Nexus 1.3.3 account helpers
+  nexus, NEXUS: nexus.NEXUS,
   // scopes.js (lazy to avoid a require cycle)
   get compileScopeSession() { return require('./scopes.js').compileScopeSession; },
   get SCOPE_SELECTORS() { return require('./scopes.js').SCOPE_SELECTORS; },

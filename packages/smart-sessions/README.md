@@ -1,8 +1,22 @@
 # @aa/smart-sessions
 
-Agent session keys for our Nexus 1.2.1 accounts, using the canonical ERC-7579 **SmartSessions v1**
+Official Biconomy **Nexus 1.3.3** account helpers (`nexus.js`) and agent session keys using the canonical ERC-7579 **SmartSessions v1**
 module (Rhinestone × Biconomy, `0x00000000008bDABA73cD9815d79069c247Eb4bDA`). Replaces the custom
 `contracts/SessionKeyValidator.sol`. ethers v6 only.
+
+## Nexus 1.3.3 accounts
+
+Official deployment (same address on every chain, `nexus-deployments.json`):
+factory `0x0000b1C08f1418dA76B5E99c1Bf5718486cf8c53`, implementation `0x0000B1c01cB3b5770D8806f0D214d50131a08a5B`,
+bootstrap `0x0000B1c0A80cb7DD166a15e7390b8A4Ced4500C6`, default validator K1MeeValidator `0x0000B1C0790E5a28293276C320d2B95D651dBaD6`.
+
+```js
+const { nexus } = require('@aa/smart-sessions');
+const account = await nexus.computeAccountAddress(provider, owner, 0n);   // eth_call to the factory
+const { factory, factoryData } = nexus.getFactoryArgs(owner, 0n);          // initCode for the first op
+// owner ops: nonce key nexus.OWNER_NONCE_KEY (0 = default validator), signature = 65-byte personal_sign of userOpHash
+// other validators (passkey, recovery, SmartSessions): nonce key nexus.validatorNonceKey(validatorAddress)
+```
 
 ## Flow
 

@@ -1,3 +1,4 @@
+import * as ss from "@aa/smart-sessions";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { Chain, SmartAccount, UserOperation } from "@prisma/client";
 import { jsonRpcCall, toRpcQuantity } from "../common/json-rpc";
@@ -148,8 +149,8 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
 
   private async getEntryPointAddress(): Promise<string | undefined> {
     if (this.entryPointAddress) return this.entryPointAddress;
-    const record = await this.receiptsRepository.findSharedContract("ENTRY_POINT");
-    this.entryPointAddress = record?.address || process.env.ENTRY_POINT || undefined;
+    // EntryPoint v0.7 is canonical for Nexus 1.3.3; never taken from a database row.
+    this.entryPointAddress = ss.NEXUS.ENTRY_POINT_V07;
     return this.entryPointAddress;
   }
 

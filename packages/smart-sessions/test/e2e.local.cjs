@@ -1,4 +1,4 @@
-// Local end-to-end test: the project's Nexus 1.2.1 (compiled artifacts) + the canonical SmartSessions v1
+// Local end-to-end test: official Biconomy Nexus 1.3.3 + the canonical SmartSessions v1
 // contracts (canonical-deployments.json, deployed through the Safe Singleton Factory exactly as on mainnet).
 //
 //   1) npx hardhat compile            (once, so artifacts/ exists)
@@ -7,7 +7,7 @@
 //      node packages/smart-sessions/test/e2e.scopes.cjs
 //
 // Env overrides: RPC_URL, ARTIFACTS_DIR (repo artifacts/contracts), ENTRYPOINT_ARTIFACT.
-const { ethers, ss, provider, funder, EP, setup, sendOp, expect, results } = require('./harness.cjs');
+const { ethers, ss, provider, funder, EP, setup, sendOp, expect, results, newAccount } = require('./harness.cjs');
 const owner = ethers.Wallet.createRandom();
 const agent = ethers.Wallet.createRandom();
 const recipient = '0x000000000000000000000000000000000000bEEF';
@@ -17,10 +17,7 @@ const agentSign = (pid) => async (h) => ss.encodeUseSignature(pid, await ss.sign
 (async () => {
   // their account, created the same way the frontend does
   const { factory: facAddr, tokenArt } = await setup();
-  const fac = new ethers.Contract(facAddr, ['function createAccount(address,uint256,address[],uint8) payable returns (address)', 'function computeAccountAddress(address,uint256,address[],uint8) view returns (address)'], funder);
-  const account = await fac.computeAccountAddress(owner.address, 1, [], 0);
-  await (await fac.createAccount(owner.address, 1, [], 0)).wait();
-  await (await funder.sendTransaction({ to: account, value: ethers.parseEther('5') })).wait();
+  const account = await newAccount(facAddr, owner);
   // a token
   const token = await new ethers.ContractFactory(tokenArt.abi, tokenArt.bytecode, funder).deploy('Test USD', 'TUSD'); await token.waitForDeployment();
   await (await token.mint(account, 1000n)).wait();

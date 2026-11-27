@@ -298,7 +298,7 @@ function AgentWorkspace({
               type="button"
               disabled={isRevokingAll}
               onClick={onRevokeAll}
-              title="Uninstall SessionKeyValidator and revoke all agents"
+              title="Remove every assistant's on-chain session"
             >
               {isRevokingAll ? "Revoking..." : "Revoke All Agents"}
             </button>

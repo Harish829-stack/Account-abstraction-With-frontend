@@ -1,4 +1,5 @@
 import type { AppConfigResponse, SerializedChainConfig } from "./config.types";
+import { CANONICAL_SHARED_CONTRACTS, withCanonicalSharedContracts } from "./nexus-contracts";
 
 const env = process.env;
 const CANONICAL_MOCK_USDC = "0x4665ed736379C8B1BeDe411EBcDA607dd4cab96E";
@@ -10,18 +11,12 @@ const MOCK_UNISWAP_ROUTER = "0x1e473E7A8C2EB73B744321D4CFD73195B1Ed996F";
 const SEPOLIA_UNISWAP_QUOTER = "0xedEa35800073054Fe6b994d240C0303756Bd0453";
 const ARBITRUM_SEPOLIA_UNISWAP_QUOTER = "0x27f9712A3d0335c49ae639e1F1C1c52E58c28f2A";
 
+// Nexus 1.3.3 + SmartSessions addresses are canonical constants (see nexus-contracts.ts).
+// Only the project's own modules (v2, deployed by scripts/deployModulesV2.ts) come from env.
 export const SHARED_CONTRACT_SEED: Record<string, string> = {
-  ENTRY_POINT: env.ENTRY_POINT || "",
-  CREATE3_FACTORY: env.CREATE3_FACTORY || "",
-  FACTORY: env.FACTORY || "",
-  OLD_EOA_FACTORY: env.OLD_EOA_FACTORY || "",
-  NEXUS_IMPLEMENTATION: env.NEXUS_IMPLEMENTATION || "",
-  NEXUS_BOOTSTRAP: env.NEXUS_BOOTSTRAP || "",
-  K1_VALIDATOR: env.K1_VALIDATOR || "",
-  SESSION_KEY_VALIDATOR: env.SESSION_KEY_VALIDATOR || "",
+  ...CANONICAL_SHARED_CONTRACTS,
   SOCIAL_RECOVERY_VALIDATOR: env.SOCIAL_RECOVERY_VALIDATOR || "",
-  WEBAUTHN_VALIDATOR: env.WEBAUTHN_VALIDATOR || "",
-  WEBAUTHN_VALIDATOR_OLD: env.WEBAUTHN_VALIDATOR_OLD || ""
+  WEBAUTHN_VALIDATOR: env.WEBAUTHN_VALIDATOR || ""
 };
 
 export const CHAIN_CONFIG_SEED: SerializedChainConfig[] = [
@@ -149,7 +144,5 @@ export const CHAIN_CONFIG_SEED: SerializedChainConfig[] = [
 
 export const STATIC_CONFIG_RESPONSE: AppConfigResponse = {
   chains: CHAIN_CONFIG_SEED.filter((chain) => chain.chainId === 421614),
-  sharedContracts: Object.fromEntries(
-    Object.entries(SHARED_CONTRACT_SEED).filter(([, address]) => Boolean(address))
-  )
+  sharedContracts: withCanonicalSharedContracts(SHARED_CONTRACT_SEED)
 };

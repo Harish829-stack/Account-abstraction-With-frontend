@@ -1,8 +1,8 @@
 // Gas-estimation stub signatures, chosen by the validator the user op is routed to.
 //
-// Nexus 1.2.x packs the validator into the nonce key:
+// Nexus 1.3.3 packs the validator into the nonce key:
 //   [3 bytes batch id][1 byte validation mode][20 bytes validator][8 bytes sequence]
-// A validator of address(0) means the account's default validator (K1, ECDSA).
+// A validator of address(0) means the account's default validator (K1MeeValidator, ECDSA).
 //
 // SmartSessions (ERC-7579, 0x00000000008bDABA73cD9815d79069c247Eb4bDA) reads byte 0 of the
 // signature as its mode (0x00 USE, 0x01 ENABLE, 0x02 UNSAFE_ENABLE). The old 65-byte ECDSA stub

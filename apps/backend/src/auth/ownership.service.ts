@@ -1,11 +1,13 @@
 import { ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { Interface } from "ethers";
+import * as ss from "@aa/smart-sessions";
 import { jsonRpcCall } from "../common/json-rpc";
 import { AuthRepository } from "./auth.repository";
 import type { AuthSession } from "./auth.service";
 
 const VALIDATOR = new Interface(["function getOwner(address) view returns (address)"]);
-const FACTORY = new Interface(["function computeAccountAddress(address,uint256,address[],uint8) view returns (address)"]);
+/** The frontend creates one account per owner with factory salt index 1 (DEFAULT_ACCOUNT_INDEX). */
+export const ACCOUNT_INDEX = 1n;
 
 @Injectable()
 export class OwnershipService {
@@ -17,6 +19,7 @@ export class OwnershipService {
     const chain = await this.repository.findChain(chainId);
     if (!chain?.isActive || chain.viewOnly || !chain.rpcUrl) throw new ForbiddenException("Chain is not active");
     // Do not trust ownerEoa supplied by the browser or historical database ownership.
+    // Nexus 1.3.3 addresses are canonical constants: no database or env lookup that could be stale.
     let owner: string;
     try {
       const actualChain = await jsonRpcCall<string>(chain.rpcUrl, "eth_chainId", []);
@@ -24,21 +27,16 @@ export class OwnershipService {
       const code = await jsonRpcCall<string>(chain.rpcUrl, "eth_getCode", [account, "latest"]);
       if (code === null) throw new Error("Account bytecode unavailable");
       if (code !== "0x") {
-        const validator = await this.repository.findSharedContract("K1_VALIDATOR");
-        const address = validator?.address || process.env.K1_VALIDATOR;
-        if (!address) throw new Error("Owner validator not configured");
         const result = await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [{
-          to: address, data: VALIDATOR.encodeFunctionData("getOwner", [account])
+          to: ss.NEXUS.K1_MEE_VALIDATOR, data: VALIDATOR.encodeFunctionData("getOwner", [account])
         }, "latest"]);
         owner = String(VALIDATOR.decodeFunctionResult("getOwner", result || "0x")[0]);
+        // K1MeeValidator.getOwner returns the account itself when no owner is set.
+        if (owner.toLowerCase() === account.toLowerCase()) owner = "";
       } else {
-        const factory = await this.repository.findSharedContract("FACTORY");
-        const address = factory?.address || process.env.FACTORY;
-        if (!address) throw new Error("Account factory not configured");
-        const result = await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [{
-          to: address, data: FACTORY.encodeFunctionData("computeAccountAddress", [session.sub, 1, [], 0])
-        }, "latest"]);
-        const predicted = String(FACTORY.decodeFunctionResult("computeAccountAddress", result || "0x")[0]);
+        const predicted = await ss.nexus.computeAccountAddress({
+          call: async (tx) => (await jsonRpcCall<string>(chain.rpcUrl, "eth_call", [tx, "latest"])) || "0x"
+        }, session.sub, ACCOUNT_INDEX);
         owner = predicted.toLowerCase() === account.toLowerCase() ? session.sub : "";
       }
     } catch {

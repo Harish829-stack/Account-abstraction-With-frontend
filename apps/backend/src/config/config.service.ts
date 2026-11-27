@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { STATIC_CONFIG_RESPONSE } from "./static-config";
+import { withCanonicalSharedContracts } from "./nexus-contracts";
 import type { AppConfigResponse, ChainContractKey, SerializedChainConfig } from "./config.types";
 
 const CONFIG_CACHE_KEY = "app_config";
@@ -74,11 +75,9 @@ export class ConfigService {
 
       return {
         chains: chains.map((chain) => this.serializeChain(chain)),
-        sharedContracts: Object.fromEntries(
-          shared
-            .filter((contract) => Boolean(contract.address))
-            .map((contract) => [contract.key, contract.address])
-        )
+        sharedContracts: withCanonicalSharedContracts(Object.fromEntries(
+          shared.map((contract) => [contract.key, contract.address])
+        ))
       };
     } catch (error) {
       this.logger.warn(`Falling back to static config: ${(error as Error).message}`);

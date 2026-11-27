@@ -55,8 +55,8 @@ export interface AgentCall {
 
 export interface AgentResponse {
   agentAddress: string;
-  /** "smart-sessions" for agents created on the SmartSessions module, "legacy" for SessionKeyValidator agents. */
-  validatorType: "smart-sessions" | "legacy";
+  /** Always "smart-sessions" (Nexus 1.3.3). Retired SessionKeyValidator rows are reported as revoked. */
+  validatorType: "smart-sessions";
   permissionId?: string;
   /** Smart Sessions: the call the OWNER must execute (via the account) to enable this session. */
   enableCall?: AgentCall;

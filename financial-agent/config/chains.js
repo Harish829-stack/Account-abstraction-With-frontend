@@ -18,7 +18,7 @@
  * @property {string} rpcUrl
  * @property {string} [bundlerUrl]
  * @property {string} entryPointAddress
- * @property {string} sessionKeyValidatorAddress
+ * @property {string} sessionKeyValidatorAddress  SmartSessions v1 module (Nexus 1.3.3 agent sessions)
  * @property {string} usdcAddress
  * @property {string} [wethAddress]
  * @property {string} [uniswapFactoryAddress]
@@ -44,7 +44,8 @@ const CHAIN_CONFIGS = {
     bundlerUrl: process.env.ETHEREUM_SEPOLIA_BUNDLER_URL,
 
     entryPointAddress:         '0x0000000071727De22E5E9d8BAf0edAc6f37da032',
-    sessionKeyValidatorAddress: '0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323',
+    // Agent permissions: canonical SmartSessions v1 module (same address on every chain).
+    sessionKeyValidatorAddress: '0x00000000008bDABA73cD9815d79069c247Eb4bDA',
 
     // ── Tokens ─────────────────────────────────────────────────────────────────
     // Canonical MockUSDC — 6 decimals, used by both Uniswap router and Aave pool.
@@ -84,7 +85,8 @@ const CHAIN_CONFIGS = {
     bundlerUrl: process.env.ARBITRUM_SEPOLIA_BUNDLER_URL,
 
     entryPointAddress:         '0x0000000071727De22E5E9d8BAf0edAc6f37da032',
-    sessionKeyValidatorAddress: '0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323',
+    // Agent permissions: canonical SmartSessions v1 module (same address on every chain).
+    sessionKeyValidatorAddress: '0x00000000008bDABA73cD9815d79069c247Eb4bDA',
 
     // Canonical MockUSDC — same CREATE3 salt as Sepolia, same address on all chains.
     usdcAddress: '0x4665ed736379C8B1BeDe411EBcDA607dd4cab96E',
@@ -119,7 +121,8 @@ const CHAIN_CONFIGS = {
     bundlerUrl: process.env.POLYGON_AMOY_BUNDLER_URL,
 
     entryPointAddress:         '0x0000000071727De22E5E9d8BAf0edAc6f37da032',
-    sessionKeyValidatorAddress: '0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323',
+    // Agent permissions: canonical SmartSessions v1 module (same address on every chain).
+    sessionKeyValidatorAddress: '0x00000000008bDABA73cD9815d79069c247Eb4bDA',
 
     usdcAddress:     '0x4665ed736379C8B1BeDe411EBcDA607dd4cab96E',
     aaveUsdcAddress: undefined,

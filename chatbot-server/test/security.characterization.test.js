@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ethers } = require('ethers');
-const { getNonceForValidator, packSessionKeySignature } = require('../userOpBuilder');
+const smartSessions = require('@aa/smart-sessions');
 const { isBlockedSelector, isToolAllowed, isWithinSpendLimit } = require('../securityPolicy');
 
 const toolCases = [
@@ -46,15 +46,12 @@ test('spend limit is inclusive and uses bigint precision', () => {
     assert.equal(isWithinSpendLimit(1000001n, 1000000n), false);
 });
 
-test('session signature remains 85 bytes', async () => {
-    const wallet = ethers.Wallet.createRandom();
-    const signature = await wallet.signMessage(ethers.getBytes(ethers.id('characterization')));
-    const packed = packSessionKeySignature(wallet.address, signature);
-    assert.equal(ethers.getBytes(packed).length, 85);
-    assert.equal(ethers.getAddress(ethers.dataSlice(packed, 0, 20)), wallet.address);
+test('agent nonce key routes to the SmartSessions module (Nexus 1.3.3 layout)', () => {
+    const key = smartSessions.smartSessionsNonceKey();
+    assert.equal(ethers.getAddress(ethers.toBeHex(key & ((1n << 160n) - 1n), 20)), smartSessions.ADDRESSES.SMART_SESSIONS);
+    assert.equal((key >> 160n) & 0xffn, 0n); // validation mode byte = 0x00 (validate)
 });
 
-test('2D nonce key remains the validator address interpreted as uint192', () => {
-    const validator = '0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323';
-    assert.equal(getNonceForValidator(validator), BigInt(validator));
+test('owner nonce key is 0 (default validator = K1MeeValidator)', () => {
+    assert.equal(smartSessions.nexus.OWNER_NONCE_KEY, 0n);
 });

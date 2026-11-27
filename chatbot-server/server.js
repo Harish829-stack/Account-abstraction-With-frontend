@@ -9,7 +9,6 @@ const {
     packUserOp,
     encodeERC7579Single,
     encodeERC7579Batch,
-    getNonceForValidator,
     encodeUniswapSwap,
     encodeERC20Transfer,
     buildAndSendAgentOp,
@@ -126,7 +125,7 @@ const publicAgentConfig = (agent) => {
         revoked: status === 'revoked' || Boolean(agent.revoked),
         createdAt: agent.createdAt,
         authorizedAt: agent.authorizedAt || null,
-        validatorType: agent.validatorType || 'legacy',
+        validatorType: agent.validatorType || 'smart-sessions',
         permissionId: agent.permissionId || null,
         enableCall: agent.enableCall || null,
         revokeCall: agent.revokeCall || null,
@@ -667,23 +666,19 @@ app.post('/api/chat', async (req, res) => {
         
         // 4. Build, Sign, and Submit Loop
         const entryPoint = new ethers.Contract(
-            process.env.ENTRY_POINT,
+            smartSessions.ADDRESSES.ENTRY_POINT_V07,
             ['function getNonce(address sender, uint192 key) view returns (uint256)'],
             chainProvider
         );
         
-        const isSmartSessionAgent = config.validatorType === 'smart-sessions';
-        const sessionInfo = isSmartSessionAgent
-            ? { validatorType: 'smart-sessions', permissionId: config.permissionId }
-            : { validatorType: 'legacy' };
-        if (isSmartSessionAgent && !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
+        // Nexus 1.3.3: every agent is a SmartSessions session.
+        const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
+        if (config.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
             return res.status(500).json({ code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
         }
         let baseNonce;
         try {
-            baseNonce = await entryPoint.getNonce(smartAccountAddress, isSmartSessionAgent
-                ? smartSessions.smartSessionsNonceKey()
-                : getNonceForValidator(process.env.SESSION_KEY_VALIDATOR));
+            baseNonce = await entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
         } catch (e) {
             return res.status(500).json({ code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
         }
@@ -768,7 +763,7 @@ app.post('/api/chat', async (req, res) => {
                     tokenEthExchangeRate,
                     gasEstimate,
                     maxFeePerGas,
-                    entryPointAddress: process.env.ENTRY_POINT,
+                    entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
                 });
 
                 gasNote = paymasterRoute.gasNote || '';
@@ -794,8 +789,8 @@ app.post('/api/chat', async (req, res) => {
                     chainProvider,
                     smartAccountAddress,
                     callData,
-                    process.env.ENTRY_POINT,
-                    process.env.SESSION_KEY_VALIDATOR,
+                    smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                    smartSessions.ADDRESSES.SMART_SESSIONS,
                     currentNonce,
                     bundlerUrl,
                     paymasterRoute,  // Route A → paymaster fields set; Route B/null → 0x

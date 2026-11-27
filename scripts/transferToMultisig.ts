@@ -13,20 +13,7 @@ async function main() {
   console.log("Target Multisig Wallet Address:", MULTISIG_PROXY_ADDRESS);
 
   // ---------------------------------------------------------
-  // 2. Transfer Ownership of K1 Validator Factory
-  // ---------------------------------------------------------
-  // NOTE: You need to specify your actual K1ValidatorFactory address here
-  const K1_FACTORY_ADDRESS = process.env.FACTORY!;
-  
-  if (K1_FACTORY_ADDRESS !== "0xYOUR_K1_FACTORY_ADDRESS") {
-    console.log(`Transferring K1ValidatorFactory (${K1_FACTORY_ADDRESS}) ownership...`);
-    const K1Factory = await ethers.getContractAt("K1ValidatorFactory", K1_FACTORY_ADDRESS);
-    const tx1 = await K1Factory.transferOwnership(MULTISIG_PROXY_ADDRESS);
-    await tx1.wait();
-    console.log("✅ K1ValidatorFactory ownership transferred to Multisig!");
-  } else {
-    console.log("⚠️ Please set K1_FACTORY_ADDRESS in your .env or script to transfer factory ownership.");
-  }
+  // (The account factory is Biconomy's official Nexus 1.3.3 factory and is not ours to transfer.)
 
   // ---------------------------------------------------------
   // 3. Transfer Ownership of ERC20 Paymaster

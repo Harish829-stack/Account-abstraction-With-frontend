@@ -1,21 +1,15 @@
 import { ethers } from 'ethers';
-import { K1ValidatorFactoryABI } from './abis';
 import { sendUserOperation, estimateUserOperationGas, getDynamicGasFees } from './bundler';
+import { computeAccountAddress, getFactoryArgs, nonceKeyForValidator, SMART_SESSIONS } from './nexus';
 
-export const DEFAULT_ACCOUNT_INDEX = 1;
+/** Factory salt index of the user's account (one Nexus 1.3.3 account per owner). */
+export const DEFAULT_ACCOUNT_INDEX = 1n;
 
-export async function predictSmartAccountAddress(eoaAddress, provider, factoryAddress) {
-  if (!eoaAddress || !provider || !factoryAddress) return null;
+/** Counterfactual address of the owner's Nexus 1.3.3 account (official factory). */
+export async function predictSmartAccountAddress(eoaAddress, provider) {
+  if (!eoaAddress || !provider) return null;
   try {
-    const factory = new ethers.Contract(factoryAddress, K1ValidatorFactoryABI, provider);
-    
-    const predicted = await factory.getFunction("computeAccountAddress")(
-      eoaAddress,
-      DEFAULT_ACCOUNT_INDEX,
-      [],
-      0
-    );
-    return predicted;
+    return await computeAccountAddress(provider, eoaAddress, DEFAULT_ACCOUNT_INDEX);
   } catch (err) {
     console.error("Failed to predict smart account address:", err);
     return null;
@@ -127,10 +121,15 @@ export function encodeERC7579Batch(targets, values, callDatas) {
     return nexusIface.encodeFunctionData("execute", [EXEC_MODE_BATCH, executionCalldata]);
 }
 
+/** initCode parts for deploying the owner's account in its first user op. */
+export function getAccountFactoryArgs(eoaAddress) {
+    return getFactoryArgs(eoaAddress, DEFAULT_ACCOUNT_INDEX);
+}
+
 export function getNonceForValidator(validatorAddress) {
-    // Nexus nonce key layout: [3 bytes empty][1 byte mode][20 bytes validator]
-    // For default execution mode (0x00), the key is exactly the validator address.
-    return BigInt(validatorAddress);
+    // Nexus 1.3.3 nonce key layout: [3 bytes batch][1 byte mode][20 bytes validator].
+    // The owner validator (K1MeeValidator) is the DEFAULT validator → key 0.
+    return nonceKeyForValidator(validatorAddress);
 }
 
 export async function buildAndSendAccountOp(
@@ -155,7 +154,7 @@ export async function buildAndSendAccountOp(
     let nonce;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        nonce = await entryPoint.getNonce(smartAccountAddress, getNonceForValidator(validatorAddress, 0));
+        nonce = await entryPoint.getNonce(smartAccountAddress, getNonceForValidator(validatorAddress));
         break;
       } catch (e) {
         if (attempt === 2) throw e;
@@ -264,53 +263,12 @@ export async function getInstalledModules(smartAccountAddress, provider, env) {
 
     const lower = (addr) => (addr || "").toLowerCase();
 
+    const has = (addr) => Boolean(addr) && allValidators.some(v => lower(v) === lower(addr));
     return {
-        hasSessionKey:     allValidators.some(v => lower(v) === lower(env.SESSION_KEY_VALIDATOR)),
-        // hasSocialRecovery and hasWebAuthn modules are not used on this platform.
-        // Commented out to avoid unnecessary RPC comparisons and DB writes.
-        hasSocialRecovery: false, // allValidators.some(v => lower(v) === lower(env.SOCIAL_RECOVERY_VALIDATOR)),
-        hasWebAuthn:       false, // allValidators.some(v => lower(v) === lower(env.WEBAUTHN_VALIDATOR)),
+        // Agents run on the canonical SmartSessions module (Nexus 1.3.3).
+        hasSessionKey:     has(SMART_SESSIONS),
+        hasSocialRecovery: has(env.SOCIAL_RECOVERY_VALIDATOR),
+        hasWebAuthn:       has(env.WEBAUTHN_VALIDATOR),
         rawValidators:     allValidators,
     };
-}
-
-/**
- * Fetches the list of active session key addresses directly from the contract.
- * Then fetches the full details for each key from the sessionKeys mapping.
- * No event log scanning needed.
- */
-export async function getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider) {
-    const abi = [
-        "function getActiveSessionKeys(address smartAccount) external view returns (address[] memory)",
-        "function sessionKeys(address sessionKey, address smartAccount) view returns (address target, bytes4 selector, uint256 maxValue, uint48 validAfter, uint48 validUntil, bool enabled, uint256 maxUses, uint256 uses)"
-    ];
-    try {
-        const skValidator = new ethers.Contract(validatorAddr, abi, provider);
-        const keyAddresses = await skValidator.getActiveSessionKeys(smartAccountAddress);
-
-        const activeKeys = [];
-        for (const keyAddr of keyAddresses) {
-            try {
-                const skData = await skValidator.sessionKeys(keyAddr, smartAccountAddress);
-                if (skData.enabled) {
-                    activeKeys.push({
-                        address: keyAddr,
-                        target: skData.target,
-                        selector: skData.selector,
-                        maxValue: ethers.formatEther(skData.maxValue),
-                        validUntil: Number(skData.validUntil),
-                        validAfter: Number(skData.validAfter),
-                        maxUses: Number(skData.maxUses),
-                        uses: Number(skData.uses),
-                    });
-                }
-            } catch (e) {
-                console.warn("Failed to fetch details for session key:", keyAddr, e);
-            }
-        }
-        return activeKeys;
-    } catch (e) {
-        console.error("getActiveSessionKeysOnChain failed:", e);
-        return [];
-    }
 }

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ethers } from "ethers";
 import { useAppContext } from "../context/AppContext";
-import { useChatbotContext } from "../context/ChatbotContext";
 import { useToast } from "../context/ToastContext";
 import {
   shortenAddress,
@@ -11,7 +10,9 @@ import {
   packUserOp,
   encodeERC7579Single,
   buildAndSendAccountOp,
+  getAccountFactoryArgs,
 } from "../utils/helpers";
+import { SMART_SESSIONS } from "../utils/nexus";
 import {
   sendUserOperation,
   estimateUserOperationGas,
@@ -22,7 +23,6 @@ import {
 import {
   IEntryPointABI,
   SmartAccountABI,
-  K1ValidatorFactoryABI,
 } from "../utils/abis";
 import { getSupportedChains } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
@@ -83,7 +83,6 @@ function ConnectedDashboard() {
     loadingModules,
   } = useAppContext();
   const toast = useToast();
-  const { generateAgent, authorizeAgent } = useChatbotContext();
   const uniswapRouter = env.UNISWAP_ROUTER || "";
   const uniswapQuoter = env.UNISWAP_QUOTER || "";
   const wethToken = env.WETH_TOKEN || "";
@@ -209,9 +208,14 @@ function ConnectedDashboard() {
     setRefreshing(false);
   };
 
+  /**
+   * Nexus 1.3.3 activation: one owner user op that deploys the account (first time) and installs the
+   * canonical SmartSessions module. Assistants are then created on the Agents screen, where each one
+   * gets its own on-chain session (allowlist, per-tx + cumulative limits, expiry).
+   */
   const handleActivateAgenticAI = async () => {
-    if (!smartAccountAddress || !signer || !env.SESSION_KEY_VALIDATOR) {
-      toast.error("Connect wallet and ensure env is configured.");
+    if (!smartAccountAddress || !signer || !eoaAddress) {
+      toast.error("Connect your wallet first.");
       return;
     }
 
@@ -230,44 +234,22 @@ function ConnectedDashboard() {
 
     setGlobalLoading(true, "Activating Agentic AI...");
     try {
-      const sessionKeyAddr = await generateAgent('native', '0.1', 'Wallet Assistant');
-
-      const parsedValue = ethers.parseEther("0.1"); // Default max value
-      const validUntilTimestamp =
-        Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7; // 7 days
-
-      const keyData = [
-        sessionKeyAddr,
-        ethers.ZeroAddress,
-        "0x00000000",
-        parsedValue,
-        0,
-        validUntilTimestamp,
-        0,
-      ];
-
-      const initData = ethers.AbiCoder.defaultAbiCoder().encode(
-        ["tuple(address,address,bytes4,uint256,uint48,uint48,uint256)[]"],
-        [[keyData]],
-      );
       const accountIface = new ethers.Interface(SmartAccountABI);
-      const callData = accountIface.encodeFunctionData("installModule", [
-        1,
-        env.SESSION_KEY_VALIDATOR,
-        initData,
-      ]);
-
-      let initCodeObj = null;
-      if (!isSmartAccountDeployed) {
-        const factoryIface = new ethers.Interface(K1ValidatorFactoryABI);
-        const factoryData = factoryIface.encodeFunctionData("createAccount", [
-          eoaAddress,
-          1,
-          [],
-          0,
-        ]);
-        initCodeObj = { factory: env.FACTORY, factoryData };
+      let alreadyInstalled = false;
+      if (isSmartAccountDeployed) {
+        const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
+        alreadyInstalled = await account.isModuleInstalled(1, SMART_SESSIONS, "0x");
       }
+      if (alreadyInstalled) {
+        setCurrentView("chatbot");
+        return;
+      }
+      const callData = encodeERC7579Single(
+        smartAccountAddress,
+        0n,
+        accountIface.encodeFunctionData("installModule", [1, SMART_SESSIONS, "0x"]),
+      );
+      const initCodeObj = isSmartAccountDeployed ? null : getAccountFactoryArgs(eoaAddress);
 
       const opHash = await buildAndSendAccountOp(
         signer,
@@ -286,13 +268,9 @@ function ConnectedDashboard() {
         receipt = await getUserOpReceipt(opHash, chainId);
       }
       if (!receipt?.success) throw new Error('Activation failed or is still pending. Check transaction history before retrying.');
-      await authorizeAgent({
-        agentAddress: sessionKeyAddr, target: ethers.ZeroAddress, selector: '0x00000000',
-        maxValueWei: parsedValue.toString(), validAfter: 0, validUntil: validUntilTimestamp, txHashInstall: opHash
-      });
-      toast.success(
-        `Agentic Wallet Activating! OpHash: ${shortenAddress(opHash)}...`,
-      );
+      await refreshAllData({ force: true });
+      toast.success("Agentic Wallet activated. Create your first assistant to give it permissions.");
+      setCurrentView("chatbot");
     } catch (err) {
       console.error("Failed to activate Agentic AI:", err);
       toast.error(
@@ -1188,7 +1166,7 @@ function LandingPage() {
     {
       title: "Agentic session keys",
       body: "Activate a scoped session key module so the agent can prepare routine actions without exposing your owner key.",
-      example: "ERC-7579 SessionKeyValidator",
+      example: "ERC-7579 SmartSessions v1",
     },
     {
       title: "USDC paymaster flows",

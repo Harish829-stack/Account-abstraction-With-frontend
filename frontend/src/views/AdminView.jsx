@@ -34,11 +34,8 @@ import { getFriendlyErrorMessage } from '../utils/errors';
 import { useToast } from '../context/ToastContext';
 
 const CONTRACT_FIELDS = ['paymaster', 'usdcToken', 'wethToken', 'priceFeed', 'multisigProxy', 'aavePool', 'uniswapRouter', 'uniswapQuoter'];
+// Nexus 1.3.3 / SmartSessions addresses are canonical and not editable (the backend rejects them).
 const SHARED_CONTRACT_FIELDS = [
-  'ENTRY_POINT',
-  'FACTORY',
-  'K1_VALIDATOR',
-  'SESSION_KEY_VALIDATOR',
   'SOCIAL_RECOVERY_VALIDATOR',
   'WEBAUTHN_VALIDATOR',
 ];
@@ -547,7 +544,7 @@ export default function AdminView() {
             <span>Target Contract</span>
             <select value={targetType} onChange={(e) => setTargetType(e.target.value)}>
               <option value="paymaster">ERC20 Paymaster</option>
-              <option value="factory">K1 Validator Factory</option>
+              {/* The account factory is Biconomy's official Nexus 1.3.3 factory; it is not administered by this multisig. */}
             </select>
             <ChevronDown size={18} />
           </label>

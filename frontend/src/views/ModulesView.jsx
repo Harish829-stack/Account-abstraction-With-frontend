@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { ethers } from 'ethers';
-import { shortenAddress, encodeERC7579Batch, packUserOp, toHex, buildAndSendAccountOp, getPrevValidator, getNonceForValidator } from '../utils/helpers';
+import { shortenAddress, encodeERC7579Single, packUserOp, toHex, buildAndSendAccountOp, getPrevValidator, getNonceForValidator } from '../utils/helpers';
 import { useAppContext } from '../context/AppContext';
 import { useToast } from '../context/ToastContext';
 import { Shield, CheckCircle, UserPlus, PlayCircle, Settings, ChevronRight, XCircle, Trash2 } from 'lucide-react';
-import { SmartAccountABI, IEntryPointABI, SocialRecoveryValidatorABI, K1ValidatorABI } from '../utils/abis';
+import { SmartAccountABI, IEntryPointABI, SocialRecoveryValidatorABI } from '../utils/abis';
 import { estimateUserOperationGas, getDynamicGasFees, applyBufferedGasEstimate } from '../utils/bundler';
-import SessionKeyView from './SessionKeyView';
 import WebAuthnView from './WebAuthnView';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
@@ -142,6 +141,24 @@ export default function ProfileView() {
       }
   };
 
+  // Owner-only: wipes every pending recovery request (bumps the module's epoch for this account).
+  const handleCancelRecovery = async () => {
+    if (!smartAccountAddress || !signer || !validatorAddr) return;
+    setGlobalLoading(true, "Cancelling pending recoveries...");
+    try {
+        const iface = new ethers.Interface(SocialRecoveryValidatorABI);
+        const callData = encodeERC7579Single(validatorAddr, 0n, iface.encodeFunctionData("cancelRecovery", []));
+        const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
+        trackOp(opHash, 'Cancel Pending Recoveries', { calldata: callData, tags: [ActionTag.FULL_SYNC] });
+        toast.success(`Pending recoveries cancelled. OpHash: ${shortenAddress(opHash)}`);
+    } catch (err) {
+        console.error("Cancel recovery failed:", err);
+        toast.error(getFriendlyErrorMessage(err, "We could not cancel pending recoveries. Please try again."));
+    } finally {
+        setGlobalLoading(false);
+    }
+  };
+
   const handleUninstallRecovery = async () => {
     if (!smartAccountAddress || !signer || !validatorAddr) return;
     setGlobalLoading(true, "Uninstalling Module...");
@@ -231,16 +248,9 @@ export default function ProfileView() {
               throw new Error("Cannot recover yet. Threshold not met or delay hasn't passed.");
           }
 
-          const recoveryValidatorContract = new ethers.Contract(validatorAddr, SocialRecoveryValidatorABI, provider);
-          const clearRecoveryData = recoveryValidatorContract.interface.encodeFunctionData("clearRecovery", [newOwner]);
-          const k1Validator = new ethers.Contract(env.K1_VALIDATOR, K1ValidatorABI, provider);
-          const changeOwnerData = k1Validator.interface.encodeFunctionData("transferOwnership", [newOwner]);
-
-          const callData = encodeERC7579Batch(
-              [validatorAddr, env.K1_VALIDATOR],
-              [0, 0],
-              [clearRecoveryData, changeOwnerData]
-          );
+          // SocialRecoveryValidator v2 only validates this exact callData:
+          // execute(single, K1MeeValidator.transferOwnership(newOwner)). It consumes the request on success.
+          const callData = await recoveryValidator.recoveryCallData(newOwner);
           const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, signer);
           const nonce = await entryPoint.getNonce(targetSmartAccount, getNonceForValidator(validatorAddr));
 
@@ -518,6 +528,21 @@ export default function ProfileView() {
                                                 </div>
                                             )}
 
+                                            <div className="mt-4 p-4 bg-amber-950/20 border border-amber-500/20 rounded-xl">
+                                                <div className="flex items-center justify-between">
+                                                    <div>
+                                                        <h4 className="text-sm font-bold text-amber-300">Cancel Pending Recoveries</h4>
+                                                        <p className="text-xs text-amber-300/70 mt-1">Didn't ask for a recovery? Wipe every pending guardian approval.</p>
+                                                    </div>
+                                                    <button
+                                                        onClick={handleCancelRecovery}
+                                                        className="px-4 py-2 bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 font-bold rounded-lg border border-amber-500/50 transition-all text-sm"
+                                                    >
+                                                        Cancel All
+                                                    </button>
+                                                </div>
+                                            </div>
+
                                             <div className="mt-4 p-4 bg-red-950/20 border border-red-500/20 rounded-xl">
                                                 <div className="flex items-center justify-between">
                                                     <div>
@@ -623,7 +648,6 @@ export default function ProfileView() {
             </div>
         )}
 
-        <SessionKeyView />
         <WebAuthnView />
     </div>
   );

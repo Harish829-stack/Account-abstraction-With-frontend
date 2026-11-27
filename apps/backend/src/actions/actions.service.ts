@@ -94,7 +94,6 @@ export class ActionsService {
     }
 
     const contractMap = Object.fromEntries(chain.contracts.map((contract) => [contract.key.toLowerCase(), contract.address]));
-    const sharedValidator = await this.repository.findSharedContract("SESSION_KEY_VALIDATOR");
     const contracts = {
       usdcToken: contractMap.usdctoken || contractMap.usdc_token,
       aavePool: contractMap.aavepool || contractMap.aave_pool,
@@ -105,8 +104,7 @@ export class ActionsService {
       account: input.account,
       code: code || "0x",
       logs: receipt.logs,
-      contracts,
-      sessionKeyValidator: sharedValidator?.address || process.env.SESSION_KEY_VALIDATOR
+      contracts
     };
     const derivedTags = deriveReceiptEffects(verificationContext);
 

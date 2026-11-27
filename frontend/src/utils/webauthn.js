@@ -3,6 +3,7 @@ import { ethers } from "ethers";
 import { SmartAccountABI, IEntryPointABI } from "./abis";
 import { getDynamicGasFees } from "./bundler";
 import { encodeERC7579Single, buildAndSendAccountOp } from "./helpers";
+import { nonceKeyForValidator } from "./nexus";
 import { SHARED_CONTRACTS } from "../config/chains";
 import { readStoredJson, StorageKey, writeStoredJson } from "./storage";
 
@@ -24,7 +25,7 @@ export async function registerPasskey(username) {
  const qy = credential.publicKey.y.toString(16).padStart(64, "0");
 
 
- // Persist to localStorage (same pattern as session_burner_key in SessionKeyView)
+ // Persist to localStorage
  writeStoredJson(StorageKey.WEBAUTHN_CREDENTIAL, {
    id: credential.id,       // credential ID — needed for signing later
    publicKey: { qx, qy },  // P256 public key — needed for installModule
@@ -175,7 +176,7 @@ export async function signUserOpWithPasskey(userOpHash, credentialId) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONVENIENCE: Send a full UserOp signed by passkey
-// Mirrors handleExecuteSession() in SessionKeyView.jsx — builds + signs + submits
+// Builds + signs + submits a passkey-validated user op
 //
 // Parameters:
 //   smartAccountAddress   — the smart account address
@@ -211,7 +212,8 @@ export async function sendUserOpWithPasskey({
  ]);
 
 
- const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
+ // Route to the passkey validator (key 0 would be the default K1 owner validator).
+ const nonce = await entryPoint.getNonce(smartAccountAddress, nonceKeyForValidator(webAuthnValidatorAddr));
 
 
  const userOp = {
@@ -232,7 +234,7 @@ export async function sendUserOpWithPasskey({
  userOp.signature = await signUserOpWithPasskey(userOpHash, credentialId, webAuthnValidatorAddr);
 
 
- // Submit to bundler (same RPC format as SessionKeyView)
+ // Submit to bundler
 
  if (!BUNDLER_URL) throw new Error("Missing bundler URL in env");
 

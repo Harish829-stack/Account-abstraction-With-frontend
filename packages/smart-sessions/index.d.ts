@@ -70,3 +70,25 @@ export declare function compileScopeSession(p: {
 }): CompiledScopeSession;
 export declare const SCOPE_SELECTORS: Readonly<{ transfer: Hex; approve: Hex; deposit: Hex; swapExactETHForTokens: Hex }>;
 export declare const SCOPE_DEFAULTS: Readonly<{ budgetMultiplier: bigint; maxUses: number; maxNativeRecipients: number; usdcDecimals: number }>;
+
+// ---------- Nexus 1.3.3 accounts (./nexus.js) ----------
+export interface NexusAddresses {
+  VERSION: '1.3.3'; ACCOUNT_ID: 'biconomy.nexus.1.3.3'; ENTRY_POINT_V07: string;
+  IMPLEMENTATION: string; FACTORY: string; BOOTSTRAP: string; K1_MEE_VALIDATOR: string;
+}
+export interface NexusHelpers {
+  NEXUS: Readonly<NexusAddresses>;
+  factoryIface: Interface; bootstrapIface: Interface; k1Iface: Interface; accountIface: Interface;
+  accountSalt(index?: bigint): Hex;
+  getAccountInitData(owner: string): Hex;
+  getFactoryArgs(owner: string, index?: bigint): { factory: string; factoryData: Hex };
+  getInitCode(owner: string, index?: bigint): Hex;
+  computeAccountAddress(provider: { call(tx: { to: string; data: string }): Promise<string> }, owner: string, index?: bigint): Promise<string>;
+  getAccountOwner(provider: { call(tx: { to: string; data: string }): Promise<string> }, account: string): Promise<string>;
+  OWNER_NONCE_KEY: bigint;
+  validatorNonceKey(validator: string, batchId?: bigint): bigint;
+  signUserOpHashAsOwner(userOpHash: Hex, signer: { signMessage(m: Uint8Array): Promise<string> }): Promise<Hex>;
+  OWNER_STUB_SIGNATURE: Hex;
+}
+export declare const nexus: NexusHelpers;
+export declare const NEXUS: Readonly<NexusAddresses>;

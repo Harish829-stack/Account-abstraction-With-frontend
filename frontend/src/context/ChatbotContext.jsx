@@ -177,19 +177,6 @@ export const ChatbotProvider = ({ children }) => {
         void refreshAgents();
     }, [refreshAgents]);
 
-    const generateAgent = async (scope, maxAmount, name = "") => {
-        const res = await axios.post(`${CHATBOT_API_URL}/api/agent/generate`, {
-            smartAccountAddress,
-            ownerEoa: eoaAddress,
-            chainId: chainId ? chainId.toString() : String(getDefaultChainId()),
-            scope,
-            maxAmount,
-            name
-        });
-        upsertAgent(res.data);
-        return res.data.agentAddress;
-    };
-
     /**
      * Smart Sessions agent: the backend generates the key and compiles the scope into an on-chain
      * session. Returns the full agent, including `enableCall` (to be executed by the owner) and
@@ -343,7 +330,6 @@ export const ChatbotProvider = ({ children }) => {
             clearMessages,
             isAgentConfigured,
             agentStatus,
-            generateAgent,
             createSessionAgent,
             authorizeAgent,
             deleteAgent,

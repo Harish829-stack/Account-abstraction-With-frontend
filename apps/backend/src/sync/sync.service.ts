@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import * as ss from "@aa/smart-sessions";
 import { AccountsRepository } from "../accounts/accounts.repository";
 import { ChainReaderService, type LedgerSyncTag } from "../common/chain-reader";
 import { ActionTag, expandActionTags, type ActionTag as ActionTagType } from "../common/action-tags";
@@ -45,11 +46,8 @@ export class SyncService {
       priceFeed:  contractMap["pricefeed"]  || contractMap["price_feed"] || undefined,
     };
 
-    // SESSION_KEY_VALIDATOR is a shared contract, not per-chain —
-    // read it from SharedContract table via PrismaService fallback or env
-    const sessionKeyValidator =
-      process.env.SESSION_KEY_VALIDATOR ||
-      "0x9B7Fd296B6b332b525Bd6AD65f621D25C0060323"; // canonical deployed address
+    // Agent permissions live in the canonical SmartSessions module (same address on every chain).
+    const sessionKeyValidator = ss.ADDRESSES.SMART_SESSIONS;
 
     this.logger.log(
       `[Sync] ${actionTag} for ${address} on chain ${chainId}${txHash ? ` (tx: ${txHash})` : ""}`

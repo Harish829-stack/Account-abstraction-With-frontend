@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -12,9 +12,12 @@ import "@openzeppelin/contracts/utils/introspection/ERC165.sol";
  */
 contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
 
-    string public constant VERSION = "1.1.0";
+    string public constant VERSION = "1.2.0";
     address internal constant SENTINEL_OWNERS = address(0x1);
-    uint256 public constant UPGRADE_TIMELOCK = 60 seconds;
+    /// @dev v1.1.0 used 60 seconds, which gave the guardian no real time to veto.
+    uint256 public constant UPGRADE_TIMELOCK = 2 days;
+    /// @dev Transient flag: upgrades are only authorized from inside executeUpgrade().
+    bytes32 private constant _UPGRADE_FLAG_SLOT = keccak256("SafeMultiSigUUPS.upgrade.authorized");
 
     bytes32 private constant DOMAIN_SEPARATOR_TYPEHASH =
         0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218;
@@ -51,6 +54,13 @@ contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
     }
     PendingUpgrade public pendingUpgrade;
 
+    struct PendingGuardian {
+        address newGuardian;
+        uint256 proposedAt;
+    }
+    /// @dev Appended in v1.2.0 (upgrade-safe layout).
+    PendingGuardian public pendingGuardian;
+
     event AddedOwner(address indexed owner);
     event RemovedOwner(address indexed owner);
     event ChangedThreshold(uint256 threshold);
@@ -65,6 +75,8 @@ contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
     event UpgradeVetoed(address indexed newImplementation, address indexed vetoedBy);
     event UpgradeCancelled(address indexed newImplementation);
     event GuardianChanged(address indexed oldGuardian, address indexed newGuardian);
+    event GuardianChangeProposed(address indexed newGuardian, uint256 executeAfter);
+    event GuardianChangeVetoed(address indexed newGuardian);
 
     error NotAuthorized();
     error InvalidOwner(address owner);
@@ -83,6 +95,8 @@ contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
     error UpgradeWasVetoed();
     error NotGuardian();
     error ZeroAddress();
+    error GuardianChangeNotPending();
+    error GuardianTimelockActive(uint256 executeAfter);
 
     modifier authorized() {
         if (msg.sender != address(this)) revert NotAuthorized();
@@ -425,7 +439,10 @@ contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
 
         delete pendingUpgrade;
 
+        bytes32 flag = _UPGRADE_FLAG_SLOT;
+        assembly { tstore(flag, 1) }
         upgradeToAndCall(upgrade.newImplementation, "");
+        assembly { tstore(flag, 0) }
         emit UpgradeExecuted(upgrade.newImplementation);
     }
 
@@ -445,14 +462,47 @@ contract SafeMultiSigUUPS is Initializable, UUPSUpgradeable, ERC165 {
         emit UpgradeVetoed(impl, msg.sender);
     }
 
+    /// @notice Sets the upgrade guardian. Adding a guardian when there is none is immediate.
+    ///         Replacing or removing an existing guardian is timelocked and the current guardian can veto it;
+    ///         otherwise compromised owners could drop the guardian and then upgrade without a veto.
     function setGuardian(address newGuardian) public authorized {
         address old = upgradeGuardian;
-        upgradeGuardian = newGuardian;
-        emit GuardianChanged(old, newGuardian);
+        if (old == address(0)) {
+            upgradeGuardian = newGuardian;
+            delete pendingGuardian;
+            emit GuardianChanged(old, newGuardian);
+            return;
+        }
+        pendingGuardian = PendingGuardian({ newGuardian: newGuardian, proposedAt: block.timestamp });
+        emit GuardianChangeProposed(newGuardian, block.timestamp + UPGRADE_TIMELOCK);
     }
 
-    function _authorizeUpgrade(address) internal override onlyProxy {
+    function applyGuardianChange() public authorized {
+        PendingGuardian memory p = pendingGuardian;
+        if (p.proposedAt == 0) revert GuardianChangeNotPending();
+        if (block.timestamp < p.proposedAt + UPGRADE_TIMELOCK) revert GuardianTimelockActive(p.proposedAt + UPGRADE_TIMELOCK);
+        delete pendingGuardian;
+        address old = upgradeGuardian;
+        upgradeGuardian = p.newGuardian;
+        emit GuardianChanged(old, p.newGuardian);
+    }
+
+    function vetoGuardianChange() external {
+        if (msg.sender != upgradeGuardian) revert NotGuardian();
+        PendingGuardian memory p = pendingGuardian;
+        if (p.proposedAt == 0) revert GuardianChangeNotPending();
+        delete pendingGuardian;
+        emit GuardianChangeVetoed(p.newGuardian);
+    }
+
+    /// @dev v1.1.0 only required msg.sender == this, so a multisig tx calling upgradeToAndCall()
+    ///      directly skipped the timelock and the guardian veto. Now only executeUpgrade() can upgrade.
+    function _authorizeUpgrade(address) internal view override onlyProxy {
         if (msg.sender != address(this)) revert NotAuthorized();
+        bytes32 flag = _UPGRADE_FLAG_SLOT;
+        uint256 ok;
+        assembly { ok := tload(flag) }
+        if (ok != 1) revert NotAuthorized();
     }
 
     receive() external payable {

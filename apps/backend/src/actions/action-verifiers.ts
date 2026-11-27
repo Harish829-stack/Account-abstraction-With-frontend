@@ -1,4 +1,5 @@
 import { ethers } from "ethers";
+import * as ss from "@aa/smart-sessions";
 import { ActionTag, type ResourceTag } from "../common/action-tags";
 
 export interface ReceiptLog {
@@ -12,7 +13,6 @@ export interface VerificationContext {
   code: string;
   logs: ReceiptLog[];
   contracts: Record<string, string | undefined>;
-  sessionKeyValidator?: string;
 }
 
 const topic = (signature: string) => ethers.id(signature).toLowerCase();
@@ -24,9 +24,10 @@ const AAVE_TOPICS = new Set([
   topic("RewardClaimed(address,uint256)")
 ]);
 const SWAP_TOPIC = topic("SwapETHForUSDC(address,uint256,uint256)");
+// SmartSessions v1 events; the account is the 2nd (non-indexed) word of the data.
 const SESSION_TOPICS = new Set([
-  topic("SessionKeyAdded(address,address,address,bytes4,uint256,uint48,uint48)"),
-  topic("SessionKeyRevoked(address,address)")
+  topic("SessionCreated(bytes32,address)"),
+  topic("SessionRemoved(bytes32,address)")
 ]);
 
 function addressTopic(address: string): string {
@@ -35,6 +36,11 @@ function addressTopic(address: string): string {
 
 function sameAddress(left?: string, right?: string): boolean {
   return Boolean(left && right && left.toLowerCase() === right.toLowerCase());
+}
+
+function hasAccountInData(log: ReceiptLog, account: string, word: number): boolean {
+  const data = log.data.replace(/^0x/, "").toLowerCase();
+  return data.slice(word * 64, word * 64 + 64) === addressTopic(account).slice(2);
 }
 
 function hasAccountTopic(log: ReceiptLog, account: string): boolean {
@@ -62,10 +68,10 @@ export const RESOURCE_VERIFIERS: Readonly<Record<ResourceTag, Verifier>> = {
     AAVE_TOPICS.has(log.topics[0]?.toLowerCase()) &&
     hasAccountTopic(log, account)
   ),
-  [ActionTag.SESSION_KEY]: ({ account, logs, sessionKeyValidator }) => logs.some((log) =>
-    sameAddress(log.address, sessionKeyValidator) &&
+  [ActionTag.SESSION_KEY]: ({ account, logs }) => logs.some((log) =>
+    sameAddress(log.address, ss.ADDRESSES.SMART_SESSIONS) &&
     SESSION_TOPICS.has(log.topics[0]?.toLowerCase()) &&
-    hasAccountTopic(log, account)
+    hasAccountInData(log, account, 1)
   ),
   [ActionTag.MARKET_PRICES]: () => false
 };

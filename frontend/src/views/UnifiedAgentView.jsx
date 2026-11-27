@@ -4,8 +4,9 @@ import SafeMarkdown from '../components/SafeMarkdown';
 import { useChatbotContext } from '../context/ChatbotContext';
 import { useAppContext } from '../context/AppContext';
 import { ethers } from 'ethers';
-import { SessionKeyValidatorABI, SmartAccountABI } from '../utils/abis';
-import { buildAndSendAccountOp, encodeERC7579Single, encodeERC7579Batch, getActiveSessionKeysOnChain, getPrevValidator } from '../utils/helpers';
+import { SmartAccountABI } from '../utils/abis';
+import { buildAndSendAccountOp, encodeERC7579Single, encodeERC7579Batch, getAccountFactoryArgs } from '../utils/helpers';
+import { SMART_SESSIONS } from '../utils/nexus';
 import { getUserOpReceipt } from '../utils/bundler';
 import { getDefaultChainId } from '../config/chains';
 import { getFriendlyErrorMessage } from '../utils/errors';
@@ -106,7 +107,7 @@ const TABS = [
 
 const DEFAULT_AGENT_VALIDITY_DAYS = "30";
 // Canonical ERC-7579 SmartSessions module (same address on every supported chain).
-const SMART_SESSIONS_ADDRESS = "0x00000000008bDABA73cD9815d79069c247Eb4bDA";
+const SMART_SESSIONS_ADDRESS = SMART_SESSIONS;
 const isSmartSessionAgent = (agent) => agent?.validatorType === "smart-sessions";
 const parseRecipients = (text) => String(text || "").split(/[\s,]+/).map((r) => r.trim()).filter(Boolean);
 const SECONDS_PER_DAY = 86400;
@@ -417,7 +418,7 @@ function AgentWorkspace({
               type="button"
               disabled={isRevokingAll}
               onClick={onRevokeAll}
-              title="Uninstall SessionKeyValidator and revoke all agents"
+              title="Remove every assistant's on-chain session"
             >
               {isRevokingAll ? "Revoking..." : "Revoke All Agents"}
             </button>
@@ -535,7 +536,7 @@ export default function UnifiedAgentView() {
     } = useChatbotContext();
     const { 
         smartAccountAddress, provider, signer, eoaAddress, env, chainId, 
-        refreshInstalledModules, trackOp, refreshLightData, refreshTrigger,
+        refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger,
         financeAgentMessages, setFinanceAgentMessages, 
         financeAgentHistory, setFinanceAgentHistory
     } = useAppContext();
@@ -787,9 +788,11 @@ export default function UnifiedAgentView() {
                 created.push(agent);
             }
 
-            // 2. One owner user op: install the SmartSessions validator (first time only) + enable each session.
+            // 2. One owner user op: deploy the Nexus 1.3.3 account (first time only), install the
+            //    SmartSessions validator (first time only) + enable each session.
+            const deployed = (await provider.getCode(smartAccountAddress)) !== "0x";
             const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-            const installed = await accountContract.isModuleInstalled(1, SMART_SESSIONS_ADDRESS, "0x");
+            const installed = deployed && await accountContract.isModuleInstalled(1, SMART_SESSIONS_ADDRESS, "0x");
             const calls = [];
             if (!installed) {
                 const accountIface = new ethers.Interface(SmartAccountABI);
@@ -802,7 +805,8 @@ export default function UnifiedAgentView() {
                 ? encodeERC7579Single(calls[0].to, calls[0].value, calls[0].data)
                 : encodeERC7579Batch(calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data));
 
-            const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
+            const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId,
+                deployed ? null : getAccountFactoryArgs(eoaAddress));
             trackOp(opHash, 'Batch Create AI Assistants', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
 
             const receipt = await waitForReceipt(opHash);
@@ -840,31 +844,16 @@ export default function UnifiedAgentView() {
         if (!smartAccountAddress || !provider) return;
         setIsSyncing(true);
         try {
-            // Reconciles LEGACY SessionKeyValidator agents only; Smart Sessions agents are re-checked
-            // on-chain by the signing service on every request.
-            const validatorAddr = env.SESSION_KEY_VALIDATOR;
-            const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-            const moduleInstalled = validatorAddr ? await account.isModuleInstalled(1, validatorAddr, "0x") : false;
-            const activeKeys = moduleInstalled
-                ? await getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider)
-                : [];
-
-            // Call the chatbot-server sync endpoint directly (not the NestJS backend)
+            // Nexus 1.3.3: agents are SmartSessions sessions, re-checked on-chain (isPermissionEnabled)
+            // by the signing service on every request. The sync only expires/retires stored rows.
             const CHATBOT_API_URL = import.meta.env.VITE_CHATBOT_API_URL || "";
             await axios.post(`${CHATBOT_API_URL}/api/agent/sync/${smartAccountAddress}`, {
                 chainId,
-                moduleInstalled,
-                activeAgentAddresses: activeKeys.map((key) => key.address)
+                moduleInstalled: Boolean(installedModules?.hasSessionKey),
+                activeAgentAddresses: []
             });
-
             await refreshAgents();
             await refreshInstalledModules();
-
-            if (validatorAddr && !moduleInstalled) {
-                window.dispatchEvent(new CustomEvent("aa-session-key-module-revoked", {
-                    detail: { smartAccountAddress, chainId }
-                }));
-            }
         } catch (e) {
             console.error("Agent sync failed:", e);
             toast.error(getFriendlyErrorMessage(e, "We could not sync agents right now. Please try again."));
@@ -885,17 +874,13 @@ export default function UnifiedAgentView() {
         setIsDeleting(true);
         try {
             const target = agents.find((a) => a.agentAddress?.toLowerCase() === agentAddress.toLowerCase());
-            let callData;
-            if (isSmartSessionAgent(target)) {
-                if (!target.revokeCall?.data) throw new Error("Session data for this assistant is missing.");
-                callData = encodeERC7579Single(target.revokeCall.to, 0n, target.revokeCall.data);
-            } else {
-                const validatorAddr = env.SESSION_KEY_VALIDATOR;
-                if (!validatorAddr) throw new Error("SessionKeyValidator address missing from chain config.");
-                const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
-                const innerCall = skValidator.interface.encodeFunctionData("revokeSessionKey", [agentAddress]);
-                callData = encodeERC7579Single(validatorAddr, 0n, innerCall);
+            if (!isSmartSessionAgent(target) || !target.revokeCall?.data) {
+                // Retired (pre-1.3.3) agents have no on-chain session on this account: just drop the record.
+                await deleteAgent(agentAddress, {});
+                if (agents.length <= 1) handleNewAgent();
+                return;
             }
+            const callData = encodeERC7579Single(target.revokeCall.to, 0n, target.revokeCall.data);
             const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
             trackOp(opHash, 'Revoke AI Agent', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
 
@@ -920,7 +905,7 @@ export default function UnifiedAgentView() {
     const handleRevokeAllAgents = async () => {
         const confirmed = await confirmAction({
             title: "Revoke all assistants?",
-            message: "This revokes every AI assistant on-chain (and uninstalls the legacy session-key validator if present).",
+            message: "This removes every AI assistant's session on-chain.",
             confirmLabel: "Revoke all",
             danger: true,
         });
@@ -932,22 +917,6 @@ export default function UnifiedAgentView() {
             for (const agent of agents) {
                 if (isSmartSessionAgent(agent) && !agent.revoked && agent.revokeCall?.data) {
                     calls.push({ to: agent.revokeCall.to, value: 0n, data: agent.revokeCall.data });
-                }
-            }
-            // Legacy SessionKeyValidator agents (older accounts): revoke keys and uninstall the module.
-            const validatorAddr = env.SESSION_KEY_VALIDATOR;
-            if (validatorAddr) {
-                const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-                if (await accountContract.isModuleInstalled(1, validatorAddr, "0x")) {
-                    const skValidator = new ethers.Contract(validatorAddr, SessionKeyValidatorABI, provider);
-                    const activeKeys = await getActiveSessionKeysOnChain(validatorAddr, smartAccountAddress, provider);
-                    const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
-                    const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes"], [prev, "0x"]);
-                    const accountIface = new ethers.Interface(SmartAccountABI);
-                    for (const key of activeKeys) {
-                        calls.push({ to: validatorAddr, value: 0n, data: skValidator.interface.encodeFunctionData("revokeSessionKey", [key.address]) });
-                    }
-                    calls.push({ to: smartAccountAddress, value: 0n, data: accountIface.encodeFunctionData("uninstallModule", [1, validatorAddr, deInitData]) });
                 }
             }
             if (calls.length === 0) {

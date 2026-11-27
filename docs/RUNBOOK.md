@@ -185,13 +185,8 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `VITE_ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `frontend/src/config/chains.js:5` | `https://sepolia.arbiscan.io` | Same | Explorer base |
 | `VITE_ARBITRUM_SEPOLIA_PRICE_FEED` | No | No | `frontend/src/config/chains.js:153` | Public contract address | Same deployed address | Feed override |
 | `VITE_ENTRY_POINT` | Yes | No | `frontend/src/config/chains.js:14-26` | Deployed address | Production environment address | Shared contract |
-| `VITE_CREATE3FACTORY` | If account setup needs it | No | `frontend/src/config/chains.js:16` | Deployed address | Production environment address | CREATE3 factory |
-| `VITE_K1_VALIDATOR_FACTORY` | Yes for account creation | No | `frontend/src/config/chains.js:17` | Deployed address | Production environment address | `FACTORY` mapping |
-| `VITE_OLD_EOA_FACTORY` | No | No | `frontend/src/config/chains.js:18` | Optional address | Optional address | Legacy factory |
-| `VITE_NEXUS_IMPLEMENTATION` | Yes for account creation | No | `frontend/src/config/chains.js:19` | Deployed address | Production environment address | Nexus implementation |
 | `VITE_NEXUS_BOOTSTRAP` | Yes for account creation | No | `frontend/src/config/chains.js:20` | Deployed address | Production environment address | Bootstrap helper |
 | `VITE_K1_VALIDATOR` | Yes | No | `frontend/src/config/chains.js:21` | Deployed address | Production environment address | K1 validator |
-| `VITE_SESSION_KEY_VALIDATOR` | Yes for agents | No | `frontend/src/config/chains.js:22` | Deployed address | Production environment address | Session-key module |
 | `VITE_SOCIAL_RECOVERY_VALIDATOR` | If recovery UI used | No | `frontend/src/config/chains.js:23` | Deployed address | Production environment address | Recovery module |
 | `VITE_WEBAUTHN_VALIDATOR` | If WebAuthn used | No | `frontend/src/config/chains.js:24` | Deployed address | Production environment address | WebAuthn module |
 | `VITE_WEBAUTHN_VALIDATOR_OLD` | No | No | `frontend/src/config/chains.js:25` | Optional legacy address | Optional address | Legacy validator |
@@ -232,8 +227,8 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `PUBLIC_ARBITRUM_SEPOLIA_RPC_URL` | Yes | No; must be browser-safe | `apps/backend/src/config/static-config.ts:124-130` | Public testnet RPC | Browser-public RPC URL | Returned by `/config` |
 | `PUBLIC_ARBITRUM_SEPOLIA_BUNDLER_URL` | Yes for UserOps | No; must be browser-safe | `apps/backend/src/config/static-config.ts:129-130` | Testnet bundler URL | Browser-public bundler URL | Returned by `/config` |
 | `PUBLIC_ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `apps/backend/src/config/config.service.ts:9-10` | `https://sepolia.arbiscan.io` | Same | Public explorer |
-| `ENTRY_POINT`, `CREATE3_FACTORY`, `FACTORY`, `OLD_EOA_FACTORY`, `NEXUS_IMPLEMENTATION`, `NEXUS_BOOTSTRAP` | According to enabled flows | No | `apps/backend/src/config/static-config.ts:13-19` | Deployed addresses | Same environment addresses | Shared contracts |
-| `K1_VALIDATOR`, `SESSION_KEY_VALIDATOR`, `SOCIAL_RECOVERY_VALIDATOR`, `WEBAUTHN_VALIDATOR`, `WEBAUTHN_VALIDATOR_OLD` | According to enabled flows | No | `apps/backend/src/config/static-config.ts:20-24` | Deployed addresses | Same environment addresses | Validator contracts |
+| `ENTRY_POINT`, `FACTORY`, `NEXUS_IMPLEMENTATION`, `NEXUS_BOOTSTRAP` | No (canonical Nexus 1.3.3 addresses are built in) | No | `apps/backend/src/config/nexus-contracts.ts` | Official Biconomy addresses | Same on every chain | Shared contracts; env overrides are ignored |
+| `SOCIAL_RECOVERY_VALIDATOR`, `WEBAUTHN_VALIDATOR` | According to enabled flows | No | `apps/backend/src/config/static-config.ts` | Deployed v2 module addresses | Same environment addresses | Custom modules (deploy with `scripts/deployModulesV2.ts`); K1 and SmartSessions use canonical addresses |
 | `PAYMASTER`, `USDC_TOKEN`, `WETH_TOKEN`, `ARBITRUM_SEPOLIA_PRICE_FEED`, `MULTISIG_PROXY`, `AAVE_YIELD_POOL`, `UNISWAP_ROUTER`, `UNISWAP_QUOTER` | According to enabled flows | No | `apps/backend/src/config/static-config.ts:137-145` | Deployed addresses | Same environment addresses | Per-chain contracts |
 | `PUBLIC_SEPOLIA_RPC_URL`, `PUBLIC_SEPOLIA_BUNDLER_URL`, `SEPOLIA_PRICE_FEED` | No; inactive | URL may be keyed | `apps/backend/src/config/static-config.ts:27-52` | Empty | Omit | Dormant Sepolia config |
 | `PUBLIC_AMOY_RPC_URL`, `PUBLIC_AMOY_BUNDLER_URL`, `MOCK_AGGREGATOR` | No; inactive | URL may be keyed | `apps/backend/src/config/static-config.ts:54-73` | Empty | Omit | Dormant Amoy config |
@@ -254,7 +249,7 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `ARBITRUM_SEPOLIA_RPC_URL` | Yes | Yes if keyed | `chatbot-server/server.js:23-25` | Testnet RPC | Sealed RPC | Server-side chain RPC |
 | `ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `chatbot-server/server.js:25` | `https://sepolia.arbiscan.io` | Same | Result links |
 | `BUNDLER_URL` | Yes for execution | Yes if keyed | `chatbot-server/userOpBuilder.js:145-146`, `chatbot-server/server.js:497` | Testnet bundler URL | Sealed URL | UserOp JSON-RPC |
-| `ENTRY_POINT`, `SESSION_KEY_VALIDATOR` | Yes for agents | No | `chatbot-server/server.js:781-889` | Deployed addresses | Same environment addresses | AA validation |
+| `ENTRY_POINT` | No (canonical v0.7 default) | No | `chatbot-server/userOpBuilder.js` | EntryPoint v0.7 | Same | AA validation; agents use SmartSessions `0x00000000008bDABA73cD9815d79069c247Eb4bDA` |
 | `UNISWAP_ROUTER`, `WETH_TOKEN`, `USDC_TOKEN`, `AAVE_YIELD_POOL` | For corresponding tools | No | `chatbot-server/server.js:657-707` | Deployed addresses | Same environment addresses | Tool targets |
 | `ERC20PAYMASTER`, `PAYMASTER`, `GAS_TOKEN_ADDRESS` | For sponsored gas | No | `chatbot-server/server.js:803-804` | Deployed addresses | Environment-specific values | Paymaster routing |
 | `SEPOLIA_RPC_URL`, `WETH_SEPOLIA`, `USDC_SEPOLIA` | No; legacy fallbacks | RPC may be keyed | `chatbot-server/server.js:24`, `chatbot-server/server.js:659-706` | Empty | Omit | Legacy names |

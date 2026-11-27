@@ -5,7 +5,6 @@ import { contracts as CANONICAL } from "@aa/smart-sessions/canonical-deployments
 import { jsonRpcCall } from "../common/json-rpc";
 
 export const SMART_SESSIONS_VALIDATOR = "smart-sessions";
-export const LEGACY_VALIDATOR = "legacy";
 
 /** Shape stored in SessionKey.rawPermissions for Smart Sessions agents (no schema migration needed). */
 export interface SmartSessionRecord {
