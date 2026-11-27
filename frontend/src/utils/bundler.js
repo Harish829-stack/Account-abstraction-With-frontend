@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getBundlerUrl, getChainConfig, SHARED_CONTRACTS } from "../config/chains";
+import { getStubSignature } from "./stubSignature";
 
 function getBundlerRequestConfig(chainId) {
   const rpcUrl = getBundlerUrl(chainId);
@@ -59,15 +60,20 @@ export function applyBufferedGasEstimate(userOp, est, percent = USER_OP_GAS_BUFF
   };
 }
 
-export async function estimateUserOperationGas(userOp, chainId) {
+/**
+ * @param {object} userOp
+ * @param {number} chainId
+ * @param {object} [opts] see getStubSignature (permissionId / stubSignature for SmartSessions ops)
+ */
+export async function estimateUserOperationGas(userOp, chainId, opts = {}) {
   const { rpcUrl, entryPoint } = getBundlerRequestConfig(chainId);
 
   // Create a copy for estimation
   const opToEstimate = { ...userOp };
 
-  // Provide dummy signature for estimation
+  // Stub signature shaped for the validator this op is routed to (see stubSignature.js)
   if (!opToEstimate.signature || opToEstimate.signature === "0x") {
-    opToEstimate.signature = "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c";
+    opToEstimate.signature = getStubSignature(opToEstimate, opts);
   }
 
   // Clean up optional fields for v0.7 bundlers

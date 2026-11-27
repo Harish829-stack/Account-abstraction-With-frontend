@@ -1,5 +1,6 @@
 const { ethers } = require('ethers');
 const axios = require('axios');
+const { getStubSignature } = require('./stubSignature');
 
 function toHex(value) {
   return "0x" + BigInt(value).toString(16);
@@ -141,14 +142,15 @@ async function getDynamicGasFees(provider) {
   return { maxPriorityFeePerGas, maxFeePerGas };
 }
 
-async function estimateUserOperationGas(userOp, bundlerUrl) {
+// opts: { permissionId } for SmartSessions USE ops, { stubSignature } for ENABLE ops (see stubSignature.js)
+async function estimateUserOperationGas(userOp, bundlerUrl, opts = {}) {
   let rpcUrl = bundlerUrl || process.env.BUNDLER_URL;
   const entryPoint = process.env.ENTRY_POINT;
 
   const opToEstimate = { ...userOp };
 
   if (!opToEstimate.signature || opToEstimate.signature === "0x") {
-    opToEstimate.signature = "0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c";
+    opToEstimate.signature = getStubSignature(opToEstimate, opts);
   }
 
   if (!opToEstimate.factory || opToEstimate.factory === "0x") {
