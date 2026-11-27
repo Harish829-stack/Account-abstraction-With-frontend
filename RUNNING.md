@@ -1,13 +1,13 @@
 # Running the project
 
-This repository is an Arbitrum Sepolia (`421614`) smart-wallet platform. It has a React frontend, NestJS API, PostgreSQL/Prisma persistence, Redis, a chatbot service, a financial-agent service, and Hardhat contracts/scripts.
+This repository is a multi-chain smart-wallet platform. Each service enables its own chains in its `.env` (`ENABLED_CHAIN_IDS`, default Base Sepolia `84532`). It has a React frontend, NestJS API, PostgreSQL/Prisma persistence, Redis, a chatbot service, a financial-agent service, and Hardhat contracts/scripts.
 
 ## Prerequisites
 
 - Node.js 20+
 - npm
 - Docker Desktop with Docker Compose
-- An Arbitrum Sepolia RPC URL and the public contract/bundler values required by the app
+- An RPC URL, bundler URL and paymaster for each enabled chain (`CHAIN_<id>_*` variables)
 
 Never commit `.env` files, private keys, API keys, or session keys.
 
@@ -24,7 +24,7 @@ cp chatbot-server/.env.example chatbot-server/.env
 cp financial-agent/.env.example financial-agent/.env
 ```
 
-Fill in the required values in each `.env`. The frontend uses `VITE_*` variables; server-only secrets belong in the relevant service `.env`.
+Fill in the required values in each `.env`. To switch chain, change `ENABLED_CHAIN_IDS` (`VITE_ENABLED_CHAIN_IDS` in the frontend) in every service and fill that chain's `CHAIN_<id>_*` values; no code changes are needed. After editing `packages/chains/chain-catalog.json`, run `node scripts/syncChainCatalog.mjs` (`--check` to verify). The frontend uses `VITE_*` variables; server-only secrets belong in the relevant service `.env`.
 
 ## Recommended: Docker services
 

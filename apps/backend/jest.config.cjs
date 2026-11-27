@@ -6,5 +6,6 @@ module.exports = {
     "^.+\\.(t|j)s$": ["ts-jest", { tsconfig: "tsconfig.json" }]
   },
   collectCoverageFrom: ["src/**/*.(t|j)s"],
-  testEnvironment: "node"
+  testEnvironment: "node",
+  setupFiles: ["<rootDir>/test/jest.setup.ts"]
 };

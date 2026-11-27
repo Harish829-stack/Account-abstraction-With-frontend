@@ -3,12 +3,11 @@ import { SyncService, VALID_ACTION_TAGS } from "./sync.service";
 import { AccountsRepository } from "../accounts/accounts.repository";
 import { isActionTag, type ActionTag } from "../common/action-tags";
 import { parseAddress, parseChainId, parseOptionalString } from "../common/validation";
-
-const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
+import { describeEnabledChains, isChainEnabled } from "../config/chains-env";
 
 function requireSupportedChain(chainId: number): void {
-  if (chainId !== ARBITRUM_SEPOLIA_CHAIN_ID) {
-    throw new BadRequestException("Only Arbitrum Sepolia (421614) is supported");
+  if (!isChainEnabled(chainId)) {
+    throw new BadRequestException(`Chain ${chainId} is not enabled (enabled: ${describeEnabledChains()})`);
   }
 }
 

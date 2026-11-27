@@ -3,12 +3,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { STATIC_CONFIG_RESPONSE } from "./static-config";
 import { withCanonicalSharedContracts } from "./nexus-contracts";
+import { getEnabledChainIds } from "./chains-env";
 import type { AppConfigResponse, ChainContractKey, SerializedChainConfig } from "./config.types";
 
 const CONFIG_CACHE_KEY = "app_config";
 const CONFIG_CACHE_TTL_SECONDS = 60;
-const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
-const ARBITRUM_SEPOLIA_EXPLORER_URL = process.env.PUBLIC_ARBITRUM_SEPOLIA_EXPLORER_URL || "https://sepolia.arbiscan.io";
 
 interface ChainRecord {
   chainId: number;
@@ -62,7 +61,7 @@ export class ConfigService {
     try {
       const [chains, shared] = await Promise.all([
         this.prisma.chain.findMany({
-          where: { isActive: true, chainId: ARBITRUM_SEPOLIA_CHAIN_ID },
+          where: { isActive: true, chainId: { in: getEnabledChainIds() } },
           include: { contracts: true },
           orderBy: { chainId: "asc" }
         }),
@@ -94,7 +93,7 @@ export class ConfigService {
       viewOnly: chain.viewOnly,
       rpcUrl: chain.rpcUrl,
       bundlerUrl: chain.bundlerUrl,
-      explorerUrl: ARBITRUM_SEPOLIA_EXPLORER_URL,
+      explorerUrl: chain.explorerUrl,
       explorerApiUrl: chain.explorerApiUrl || undefined,
       explorerApiChainId: chain.explorerApiChainId || undefined,
       nativeCurrency: {

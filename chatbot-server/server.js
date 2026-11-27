@@ -22,9 +22,13 @@ const smartSessions = require('@aa/smart-sessions');
 const { getStubSignature } = require('./stubSignature');
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
-const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
-const ARBITRUM_SEPOLIA_RPC_URL = process.env.ARBITRUM_SEPOLIA_RPC_URL || process.env.SEPOLIA_RPC_URL || 'https://sepolia-rollup.arbitrum.io/rpc';
-const ARBITRUM_EXPLORER_URL = (process.env.ARBITRUM_SEPOLIA_EXPLORER_URL || 'https://sepolia.arbiscan.io').replace(/\/$/, '');
+const { loadChains } = require('./chains');
+
+const chainRegistry = loadChains();
+if (chainRegistry.enabledChainIds.length === 0) {
+    console.error('ENABLED_CHAIN_IDS is empty: set it in chatbot-server/.env (for example 84532 for Base Sepolia).');
+    process.exit(1);
+}
 const TOOL_ACTION_TAGS = Object.freeze({
     uniswap_swap: [ActionTag.SWAP],
     erc20_transfer: [ActionTag.ERC20_TRANSFER],
@@ -71,25 +75,23 @@ const rateLimiter = createRateLimiter();
 if (rateLimiter) app.use(rateLimiter);
 
 app.use('/api', (req, res, next) => {
-    const requestedChainId = Number(req.query.chainId || req.body?.chainId || ARBITRUM_SEPOLIA_CHAIN_ID);
-    if (requestedChainId !== ARBITRUM_SEPOLIA_CHAIN_ID) {
+    const requestedChainId = Number(req.query.chainId || req.body?.chainId || chainRegistry.defaultChainId);
+    if (!chainRegistry.isEnabled(requestedChainId)) {
         return res.status(400).json({
             code: 'WRONG_NETWORK',
-            error: 'This platform is available only on Arbitrum Sepolia (421614).'
+            error: `This platform is available only on: ${chainRegistry.describe()}.`
         });
     }
     next();
 });
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const provider = ARBITRUM_SEPOLIA_RPC_URL.startsWith('wss://')
-  ? new ethers.WebSocketProvider(ARBITRUM_SEPOLIA_RPC_URL)
-  : new ethers.JsonRpcProvider(ARBITRUM_SEPOLIA_RPC_URL);
 const agentStoreApiUrl = (process.env.AGENT_STORE_API_URL || process.env.CONFIG_API_URL || '').replace(/\/$/, '');
-const defaultChainId = ARBITRUM_SEPOLIA_CHAIN_ID;
+const defaultChainId = chainRegistry.defaultChainId;
 
 app.use('/api', createAuthMiddleware({
     backendUrl: agentStoreApiUrl,
+    defaultChainId,
     resolveAccount: (req) => req.body?.smartAccountAddress
         || req.path.match(/^\/agent\/(?:status\/|sync\/)?(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
 }));
@@ -386,8 +388,13 @@ app.post('/api/chat', async (req, res) => {
         return res.status(400).json({ error: 'Missing agentAddress' });
     }
 
-    let rpcUrl = ARBITRUM_SEPOLIA_RPC_URL;
-    let bundlerUrl = process.env.BUNDLER_URL;
+    const requestedChainId = Number(chainId || defaultChainId);
+    const localChain = chainRegistry.get(requestedChainId);
+    if (!localChain) {
+        return res.status(400).json({ code: 'WRONG_NETWORK', error: `Chain ${requestedChainId} is not enabled.` });
+    }
+    let rpcUrl = localChain.rpcUrl;
+    let bundlerUrl = localChain.bundlerUrl;
     let activeChainInfo = null;
     
     if (agentStoreApiUrl && chainId) {
@@ -395,12 +402,13 @@ app.post('/api/chat', async (req, res) => {
             const configRes = await axios.get(`${agentStoreApiUrl}/config`);
             const chainInfo = configRes.data.chains.find(c => c.chainId === Number(chainId));
             if (chainInfo) {
-                rpcUrl = chainInfo.rpcUrl;
-                bundlerUrl = chainInfo.bundlerUrl;
+                // This service's own .env wins; the backend config only fills gaps.
+                rpcUrl = localChain.rpcUrl || chainInfo.rpcUrl;
+                bundlerUrl = localChain.bundlerUrl || chainInfo.bundlerUrl;
                 activeChainInfo = chainInfo;
             }
         } catch (e) {
-            console.warn("Failed to fetch chain config, using Arbitrum Sepolia defaults", e.message);
+            console.warn("Failed to fetch chain config, using this service's own chain settings", e.message);
         }
     }
     const chainProvider = rpcUrl.startsWith('wss://') 
@@ -443,7 +451,7 @@ app.post('/api/chat', async (req, res) => {
                 type: 'function',
                 function: {
                     name: 'uniswap_swap',
-                    description: 'Swap exact input tokens for an output token on Uniswap V3 on Sepolia network',
+                    description: 'Swap exact input tokens for an output token on Uniswap V3 on ' + localChain.name,
                     parameters: {
                         type: 'object',
                         properties: {
@@ -465,7 +473,7 @@ app.post('/api/chat', async (req, res) => {
                     parameters: {
                         type: 'object',
                         properties: {
-                            tokenAddress: { type: 'string', description: 'Address of ERC20 token to transfer. Must use 0x4665ed736379C8B1BeDe411EBcDA607dd4cab96E for USDC on Sepolia/Arbitrum.' },
+                            tokenAddress: { type: 'string', description: 'Address of ERC20 token to transfer. USDC on ' + localChain.name + ' is ' + (localChain.usdcToken || 'not configured') + '.' },
                             recipient: { type: 'string', description: 'Address of the recipient' },
                             amount: { type: 'string', description: 'Amount of tokens in human-readable format (e.g., "0.00005" or "1.5")' },
                             repeat: { type: 'string', description: 'Number of times to repeat this operation independently (e.g., "1")' }
@@ -542,10 +550,10 @@ app.post('/api/chat', async (req, res) => {
         let callData = null;
         
         if (toolCall.function.name === 'uniswap_swap') {
-            target = process.env.UNISWAP_ROUTER;
+            target = localChain.uniswapRouter || activeChainInfo?.contracts?.uniswapRouter;
             // Enforce WETH for tokenIn to avoid allowance issues and hallucinated addresses
-            const safeTokenIn = process.env.WETH_TOKEN || process.env.WETH_SEPOLIA;
-            const safeTokenOut = process.env.USDC_TOKEN || process.env.USDC_SEPOLIA;
+            const safeTokenIn = localChain.wethToken || activeChainInfo?.contracts?.wethToken;
+            const safeTokenOut = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
             
             let amountInWei;
             try {
@@ -573,7 +581,7 @@ app.post('/api/chat', async (req, res) => {
 
         } else if (toolCall.function.name === 'erc20_transfer') {
             // Enforce authorized USDC token to prevent SessionKey target mismatch
-            target = activeChainInfo?.contracts?.usdcToken || process.env.USDC_TOKEN || process.env.USDC_SEPOLIA;
+            target = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
             
             // The LLM now provides a human-readable amount (e.g. "0.00005"). We convert it to base units using 6 decimals.
             let amountInWei;
@@ -591,8 +599,8 @@ app.post('/api/chat', async (req, res) => {
             }
 
         } else if (toolCall.function.name === 'aave_supply') {
-            const usdcToken = activeChainInfo?.contracts?.usdcToken || process.env.USDC_TOKEN || process.env.USDC_SEPOLIA;
-            const aavePool = activeChainInfo?.contracts?.aavePool || process.env.AAVE_YIELD_POOL;
+            const usdcToken = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
+            const aavePool = localChain.aavePool || activeChainInfo?.contracts?.aavePool;
             if (!usdcToken || !aavePool) {
                 return res.status(400).json({ error: "Aave pool or USDC token is not configured for this chain." });
             }
@@ -702,8 +710,8 @@ app.post('/api/chat', async (req, res) => {
         // Route C  → throws, message returned to user
         let paymasterRoute = null;
         let gasNote = '';
-        const paymasterAddress = process.env.ERC20PAYMASTER || process.env.PAYMASTER || '';
-        const gasTokenAddress  = process.env.GAS_TOKEN_ADDRESS || process.env.USDC_TOKEN || process.env.USDC_SEPOLIA || '';
+        const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
+        const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
 
         if (paymasterAddress && gasTokenAddress) {
             try {
@@ -800,9 +808,10 @@ app.post('/api/chat', async (req, res) => {
                 // Wait for the UserOp to be completely mined before sending the next one
                 const receipt = await waitForUserOp(opHash, 90000, bundlerUrl);
                 
-                let txUrl = `${ARBITRUM_EXPLORER_URL}/search?f=0&q=${opHash}`;
+                const explorerUrl = localChain.explorerUrl;
+                let txUrl = `${explorerUrl}/search?f=0&q=${opHash}`;
                 if (receipt && receipt.receipt && receipt.receipt.transactionHash) {
-                    txUrl = `${ARBITRUM_EXPLORER_URL}/tx/${receipt.receipt.transactionHash}`;
+                    txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
                 }
 
                 opsResults.push({

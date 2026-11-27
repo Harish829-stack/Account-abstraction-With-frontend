@@ -1,7 +1,7 @@
 # Agentic Account-Abstraction Platform
 
 A production-oriented ERC-4337/ERC-7579 smart-wallet platform running on
-Arbitrum Sepolia (`421614`).
+the chains enabled in each service's `.env` (`ENABLED_CHAIN_IDS`; Base Sepolia `84532` by default).
 
 ## Services
 
@@ -18,7 +18,7 @@ Arbitrum Sepolia (`421614`).
 ## Local development
 
 1. Copy each service's `.env.example` to `.env` and provide the required
-   Arbitrum Sepolia values.
+   values for the chains you enable (see RUNNING.md).
 2. Start the backend dependencies and services:
 
    ```bash

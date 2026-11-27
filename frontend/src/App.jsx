@@ -3,7 +3,7 @@ import { useAppContext } from './context/AppContext';
 import Navbar from './components/Navbar';
 import HomeView from './views/HomeView';
 import { AlertTriangle } from 'lucide-react';
-import { getDefaultChainId, getSupportedChainIds } from './config/chains';
+import { getDefaultChainId, getDefaultChainName, getSupportedChainIds } from './config/chains';
 
 const ModulesView = lazy(() => import('./views/ModulesView'));
 const SendOpView = lazy(() => import('./views/SendOpView'));
@@ -29,9 +29,9 @@ function App() {
         <section className="wallet-card network-blocked-state" role="alert">
           <AlertTriangle size={28} aria-hidden="true" />
           <h2>Switch networks to continue</h2>
-          <p>This platform is available on Arbitrum Sepolia only. Transactions and account data are paused on other networks.</p>
+          <p>This platform is available on {getDefaultChainName()} only. Transactions and account data are paused on other networks.</p>
           <button className="btn btn-primary" type="button" onClick={() => switchNetwork(defaultChainId)}>
-            Switch to Arbitrum Sepolia
+            Switch to {getDefaultChainName()}
           </button>
         </section>
       );
@@ -100,7 +100,7 @@ function App() {
             className="network-alert__action"
             onClick={() => switchNetwork(defaultChainId)}
           >
-            Switch to Arbitrum Sepolia
+            Switch to {getDefaultChainName()}
           </button>
         </div>
       )}

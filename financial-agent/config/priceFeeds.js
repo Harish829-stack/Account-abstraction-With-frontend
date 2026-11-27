@@ -39,6 +39,11 @@ const CHAINLINK_FEEDS = {
     // USDC/USD does not exist officially on Arbitrum Sepolia. Omitting to prevent 0x errors.
   },
 
+  // ── Base Sepolia (84532) ──────────────────────────────────────────────────
+  84532: {
+    ETH_USD:  '0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1',
+  },
+
   // ── Polygon Amoy (80002) ──────────────────────────────────────────────────
   // Limited feed coverage — only use verified addresses
   80002: {

@@ -1,3 +1,4 @@
+import { getDefaultChainName } from "../config/chains";
 const asString = (value) => {
   if (!value) return "";
   if (typeof value === "string") return value;
@@ -19,8 +20,8 @@ export function getFriendlyErrorMessage(error, fallback = "Something went wrong.
   const message = raw.toLowerCase();
 
   if (!raw) return fallback;
-  if (error?.code === "WRONG_NETWORK" || message.includes("only on arbitrum sepolia")) {
-    return "Switch your wallet to Arbitrum Sepolia and try again.";
+  if (error?.code === "WRONG_NETWORK" || message.includes("only on arbitrum sepolia") || message.includes("is not enabled")) {
+    return `Switch your wallet to ${getDefaultChainName()} and try again.`;
   }
   if (error?.code === 4001 || message.includes("user rejected") || message.includes("user denied")) {
     return "You rejected the request in your wallet.";

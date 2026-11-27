@@ -8,7 +8,7 @@ The repository is a JavaScript/TypeScript monorepo for an ERC-4337 smart wallet 
 The React 19/Vite frontend talks to a NestJS API, an Express chatbot, a separate Express financial agent, chain RPCs, a bundler, and explorer APIs (`frontend/src/config/chains.js:35-186`, `frontend/src/utils/backendApi.js:31-161`).
 The NestJS API owns application configuration, smart-account/UserOperation persistence, ledger sync, indexing, receipt reconciliation, health, and admin endpoints (`apps/backend/src/app.module.ts:18-35`).
 PostgreSQL is the durable source of truth; Redis is an optional backend config cache and a financial-agent cache (`apps/backend/prisma/schema.prisma:5-8`, `apps/backend/src/redis/redis.service.ts:85-104`).
-The current runtime surface is restricted to Arbitrum Sepolia chain ID `421614`, despite dormant Sepolia/Amoy definitions (`frontend/src/config/chains.js:276-303`, `financial-agent/server.js:81-89`).
+The runtime surface is whatever each service's own `.env` enables through `ENABLED_CHAIN_IDS` (default `84532`, Base Sepolia; static metadata lives in `packages/chains/chain-catalog.json`, copied into each service by `node scripts/syncChainCatalog.mjs`). Older notes below describe the former Arbitrum-only setup, with dormant Sepolia/Amoy definitions (`frontend/src/config/chains.js:276-303`, `financial-agent/server.js:81-89`).
 
 ### Prerequisites
 
@@ -180,23 +180,15 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `VITE_CONFIG_API_URL` | Yes | No | `frontend/src/config/chains.js:191-249`; `frontend/src/utils/backendApi.js:1-11` | `http://127.0.0.1:3001` | `https://${{backend.RAILWAY_PUBLIC_DOMAIN}}` | Backend/config API base |
 | `VITE_CHATBOT_API_URL` | Yes | No | `frontend/src/context/ChatbotContext.jsx:9`; `frontend/src/views/ChatbotView.jsx:635` | `http://127.0.0.1:3002` | `https://${{chatbot.RAILWAY_PUBLIC_DOMAIN}}` | Chatbot base |
 | `VITE_FINANCIAL_AGENT_URL` | Yes | No | `frontend/src/context/AppContext.jsx:29`; `frontend/src/views/FinancialAgentView.jsx:12` | `http://127.0.0.1:3003` | `https://${{financial-agent.RAILWAY_PUBLIC_DOMAIN}}` | Financial API base |
-| `VITE_ARBITRUM_SEPOLIA_RPC_URL` | Yes | Treat as secret if keyed | `frontend/src/config/chains.js:141-161` | Public or restricted testnet RPC | Provider URL suitable for browser use | Browser RPC; baked into bundle |
-| `VITE_ARBITRUM_SEPOLIA_BUNDLER_URL` | Yes for UserOps | Treat as secret if keyed | `frontend/src/config/chains.js:142` | Testnet bundler URL | Browser-usable bundler URL | ERC-4337 JSON-RPC |
-| `VITE_ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `frontend/src/config/chains.js:5` | `https://sepolia.arbiscan.io` | Same | Explorer base |
-| `VITE_ARBITRUM_SEPOLIA_PRICE_FEED` | No | No | `frontend/src/config/chains.js:153` | Public contract address | Same deployed address | Feed override |
+| `VITE_ENABLED_CHAIN_IDS` | Yes | No | `frontend/src/config/chains.js` | `84532` | Same list as the backend | Chains this frontend serves (comma separated); first is the default, or set `VITE_DEFAULT_CHAIN_ID` |
+| `VITE_CHAIN_<id>_RPC_URL`, `_BUNDLER_URL`, `_EXPLORER_URL` | RPC/bundler yes | Treat as secret if keyed | `frontend/src/config/chains.js` | Public or restricted testnet endpoints | Provider endpoints | Per enabled chain; empty falls back to the catalog default |
+| `VITE_CHAIN_<id>_PAYMASTER`, `_USDC_TOKEN`, `_WETH_TOKEN`, `_PRICE_FEED`, `_MULTISIG_PROXY`, `_AAVE_POOL`, `_UNISWAP_ROUTER`, `_UNISWAP_QUOTER` | According to enabled flows | No | `frontend/src/config/chains.js` | Public contract addresses | Same deployed addresses | Per enabled chain; catalog defaults fill known tokens and feeds |
 | `VITE_ENTRY_POINT` | Yes | No | `frontend/src/config/chains.js:14-26` | Deployed address | Production environment address | Shared contract |
 | `VITE_NEXUS_BOOTSTRAP` | Yes for account creation | No | `frontend/src/config/chains.js:20` | Deployed address | Production environment address | Bootstrap helper |
 | `VITE_K1_VALIDATOR` | Yes | No | `frontend/src/config/chains.js:21` | Deployed address | Production environment address | K1 validator |
 | `VITE_SOCIAL_RECOVERY_VALIDATOR` | If recovery UI used | No | `frontend/src/config/chains.js:23` | Deployed address | Production environment address | Recovery module |
 | `VITE_WEBAUTHN_VALIDATOR` | If WebAuthn used | No | `frontend/src/config/chains.js:24` | Deployed address | Production environment address | WebAuthn module |
 | `VITE_WEBAUTHN_VALIDATOR_OLD` | No | No | `frontend/src/config/chains.js:25` | Optional legacy address | Optional address | Legacy validator |
-| `VITE_PAYMASTER` | If sponsorship used | No | `frontend/src/config/chains.js:149-157` | Deployed address | Production environment address | Paymaster |
-| `VITE_USDC_TOKEN` | Yes for token flows | No | `frontend/src/config/chains.js:151` | Deployed token address | Production environment address | Gas/DeFi token |
-| `VITE_WETH_TOKEN` | If swap used | No | `frontend/src/config/chains.js:152` | Deployed token address | Production environment address | WETH |
-| `VITE_AAVE_YIELD_POOL` | If Aave used | No | `frontend/src/config/chains.js:155` | Deployed address | Production environment address | Aave adapter/pool |
-| `VITE_UNISWAP_ROUTER` | If swap used | No | `frontend/src/config/chains.js:156` | Deployed address | Production environment address | Swap router |
-| `VITE_UNISWAP_QUOTER` | If quotes used | No | `frontend/src/config/chains.js:157` | Deployed address | Production environment address | Quote contract |
-| `VITE_MULTISIG_PROXY` | If multisig used | No | `frontend/src/config/chains.js:154` | Deployed address | Production environment address | Multisig proxy |
 | `VITE_ETHERSCAN_API_KEY` | Fallback only | Yes, but exposed | `frontend/src/context/AppContext.jsx:509-523` | Restricted browser key | Restricted browser key | Explorer history fallback; prefer backend history |
 | `VITE_VERIFYING_SIGNER` | UNVERIFIED | Yes, unsafe if private | `frontend/src/context/AppContext.jsx:1477` | Public identifier only | Do not set if it is a secret | Name implies signer but usage needs security review |
 | `VITE_SEPOLIA_RPC_URL`, `VITE_SEPOLIA_BUNDLER_URL`, `VITE_SEPOLIA_PRICE_FEED` | No; inactive | RPC may be keyed | `frontend/src/config/chains.js:37-66` | Empty | Empty | Dormant Sepolia config |
@@ -224,12 +216,11 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `USEROP_INDEXER_CONFIRMATIONS` | No | No | `apps/backend/src/indexer/indexer.service.ts:14` | `2` | `2` | Reorg buffer |
 | `USEROP_INDEXER_BLOCK_RANGE` | No | No | `apps/backend/src/indexer/indexer.service.ts:15` | `150` | `150` | RPC query range |
 | `USEROP_INDEXER_START_LOOKBACK_BLOCKS` | No | No | `apps/backend/src/indexer/indexer.service.ts:16` | `300` | `300` | Initial lookback |
-| `PUBLIC_ARBITRUM_SEPOLIA_RPC_URL` | Yes | No; must be browser-safe | `apps/backend/src/config/static-config.ts:124-130` | Public testnet RPC | Browser-public RPC URL | Returned by `/config` |
-| `PUBLIC_ARBITRUM_SEPOLIA_BUNDLER_URL` | Yes for UserOps | No; must be browser-safe | `apps/backend/src/config/static-config.ts:129-130` | Testnet bundler URL | Browser-public bundler URL | Returned by `/config` |
-| `PUBLIC_ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `apps/backend/src/config/config.service.ts:9-10` | `https://sepolia.arbiscan.io` | Same | Public explorer |
+| `ENABLED_CHAIN_IDS` | Yes | No | `apps/backend/src/config/chains-env.ts` | `84532` | Same list as the other services | Chains this backend serves; seeding marks only these active |
+| `CHAIN_<id>_RPC_URL`, `_BUNDLER_URL`, `_EXPLORER_URL` | Yes | No; browser-safe | `apps/backend/src/config/chains-env.ts` | Public testnet endpoints | Browser-safe endpoints | Per enabled chain; returned by `GET /config` |
+| `CHAIN_<id>_PAYMASTER`, `_USDC_TOKEN`, `_WETH_TOKEN`, `_PRICE_FEED`, `_MULTISIG_PROXY`, `_AAVE_POOL`, `_UNISWAP_ROUTER`, `_UNISWAP_QUOTER` | According to enabled flows | No | `apps/backend/src/config/chains-env.ts` | Public contract addresses | Same deployed addresses | Per enabled chain; catalog defaults fill known tokens and feeds |
 | `ENTRY_POINT`, `FACTORY`, `NEXUS_IMPLEMENTATION`, `NEXUS_BOOTSTRAP` | No (canonical Nexus 1.3.3 addresses are built in) | No | `apps/backend/src/config/nexus-contracts.ts` | Official Biconomy addresses | Same on every chain | Shared contracts; env overrides are ignored |
 | `SOCIAL_RECOVERY_VALIDATOR`, `WEBAUTHN_VALIDATOR` | According to enabled flows | No | `apps/backend/src/config/static-config.ts` | Deployed v2 module addresses | Same environment addresses | Custom modules (deploy with `scripts/deployModulesV2.ts`); K1 and SmartSessions use canonical addresses |
-| `PAYMASTER`, `USDC_TOKEN`, `WETH_TOKEN`, `ARBITRUM_SEPOLIA_PRICE_FEED`, `MULTISIG_PROXY`, `AAVE_YIELD_POOL`, `UNISWAP_ROUTER`, `UNISWAP_QUOTER` | According to enabled flows | No | `apps/backend/src/config/static-config.ts:137-145` | Deployed addresses | Same environment addresses | Per-chain contracts |
 | `PUBLIC_SEPOLIA_RPC_URL`, `PUBLIC_SEPOLIA_BUNDLER_URL`, `SEPOLIA_PRICE_FEED` | No; inactive | URL may be keyed | `apps/backend/src/config/static-config.ts:27-52` | Empty | Omit | Dormant Sepolia config |
 | `PUBLIC_AMOY_RPC_URL`, `PUBLIC_AMOY_BUNDLER_URL`, `MOCK_AGGREGATOR` | No; inactive | URL may be keyed | `apps/backend/src/config/static-config.ts:54-73` | Empty | Omit | Dormant Amoy config |
 | `PRISMA_SEED_MODE` | Start script only | No | `apps/backend/prisma/seed.ts:5` | Omit for normal seed | `bootstrap` in container startup | Prevents overwriting admin changes |
@@ -246,8 +237,8 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `CORS_ORIGINS` | No | No | `chatbot-server/server.js:35` | Empty | Omit | CORS fallback |
 | `JSON_BODY_LIMIT` | No | No | `chatbot-server/server.js:67` | `1mb` | `1mb` | JSON limit |
 | `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` | Production: Yes | No | `chatbot-server/server.js:40-44` | `0`, `60000` | Approved limit, `60000` | In-memory limiter |
-| `ARBITRUM_SEPOLIA_RPC_URL` | Yes | Yes if keyed | `chatbot-server/server.js:23-25` | Testnet RPC | Sealed RPC | Server-side chain RPC |
-| `ARBITRUM_SEPOLIA_EXPLORER_URL` | No | No | `chatbot-server/server.js:25` | `https://sepolia.arbiscan.io` | Same | Result links |
+| `ENABLED_CHAIN_IDS`, `DEFAULT_CHAIN_ID` | Yes | No | `chatbot-server/chains.js` | `84532` | Same list | Chains this service serves |
+| `CHAIN_<id>_RPC_URL`, `_BUNDLER_URL`, `_EXPLORER_URL`, `_PAYMASTER`, `_GAS_TOKEN`, `_USDC_TOKEN`, `_WETH_TOKEN`, `_UNISWAP_ROUTER`, `_AAVE_POOL` | RPC/bundler yes | Yes if keyed | `chatbot-server/chains.js` | Testnet endpoints and addresses | Sealed endpoints | Per enabled chain |
 | `BUNDLER_URL` | Yes for execution | Yes if keyed | `chatbot-server/userOpBuilder.js:145-146`, `chatbot-server/server.js:497` | Testnet bundler URL | Sealed URL | UserOp JSON-RPC |
 | `ENTRY_POINT` | No (canonical v0.7 default) | No | `chatbot-server/userOpBuilder.js` | EntryPoint v0.7 | Same | AA validation; agents use SmartSessions `0x00000000008bDABA73cD9815d79069c247Eb4bDA` |
 | `UNISWAP_ROUTER`, `WETH_TOKEN`, `USDC_TOKEN`, `AAVE_YIELD_POOL` | For corresponding tools | No | `chatbot-server/server.js:657-707` | Deployed addresses | Same environment addresses | Tool targets |
@@ -265,8 +256,8 @@ Expected: all `curl -f` calls exit 0, backend readiness includes database/config
 | `DATABASE_URL` | Yes | Yes | `financial-agent/prisma/schema.prisma:15-18` | Same local Postgres | `${{Postgres.DATABASE_URL}}` | Shared database |
 | `REDIS_URL` | Recommended | Yes | `financial-agent/db/redisClient.js:13` | `redis://localhost:6379` | `${{Redis.REDIS_URL}}` | Market/quote cache |
 | `BACKEND_API_URL` | Yes | No | `financial-agent/db/backendClient.js:10` | `http://localhost:3001` | `http://${{backend.RAILWAY_PRIVATE_DOMAIN}}` | Ledger/market source |
-| `ARBITRUM_SEPOLIA_RPC_URL` | Yes | Yes if keyed | `financial-agent/config/chains.js:78-84` | Testnet RPC | Sealed RPC | Server-side reads |
-| `ARBITRUM_SEPOLIA_BUNDLER_URL` | No in current read/prepare flow | Yes if keyed | `financial-agent/config/chains.js:84` | Empty | Optional sealed URL | Future submission |
+| `ENABLED_CHAIN_IDS`, `DEFAULT_CHAIN_ID` | Yes | No | `financial-agent/config/chains.js` | `84532` | Same list | Chains this service serves |
+| `CHAIN_<id>_RPC_URL`, `_BUNDLER_URL`, `_USDC_TOKEN`, `_WETH_TOKEN`, `_AAVE_POOL`, `_UNISWAP_FACTORY`, `_UNISWAP_ROUTER`, `_UNISWAP_QUOTER` | RPC yes | Yes if keyed | `financial-agent/config/chains.js` | Testnet endpoints and addresses | Sealed endpoints | Per enabled chain |
 | `CORS_ORIGINS` | Yes | No | `financial-agent/server.js:35-42` | Frontend local origins | `https://${{frontend.RAILWAY_PUBLIC_DOMAIN}}` | Allowed origins |
 | `AGENT_MAX_TOOL_ITERATIONS` | No | No | `financial-agent/agent/financialAgent.js:29` | `8` | `8` | LLM tool-loop cap |
 | `TRANSACTION_PROPOSAL_TTL_SECONDS` | No | No | `financial-agent/transactions/proposalService.js:12` | `300` | `300` | Confirmation expiry |

@@ -30,6 +30,12 @@ const {
 } = require('./transactions/proposalService');
 const { getChainConfig } = require('./config/chains');
 const { createAuthMiddleware } = require('../packages/server-auth');
+const { isChainEnabled, describeEnabledChains, DEFAULT_CHAIN_ID } = require('./config/chains');
+
+if (DEFAULT_CHAIN_ID === undefined) {
+  console.error('ENABLED_CHAIN_IDS is empty: set it in financial-agent/.env (for example 84532 for Base Sepolia).');
+  process.exit(1);
+}
 
 const app = express();
 
@@ -45,6 +51,7 @@ app.options('/{*splat}', cors());
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', createAuthMiddleware({
   backendUrl: process.env.BACKEND_API_URL || 'http://localhost:3001',
+  defaultChainId: DEFAULT_CHAIN_ID,
   resolveAccount: (req) => req.body?.smartAccountAddress
     || req.path.match(/^\/financial\/portfolio\/\d+\/(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
     || req.path.match(/^\/financial\/aave\/\d+\/usdc\/(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
@@ -90,8 +97,8 @@ function requireChainId(value) {
   if (!Number.isFinite(id) || id <= 0) {
     throw Object.assign(new Error('chainId must be a positive integer'), { statusCode: 400 });
   }
-  if (id !== 421614) {
-    throw Object.assign(new Error('This platform is available only on Arbitrum Sepolia (421614).'), { statusCode: 400 });
+  if (!isChainEnabled(id)) {
+    throw Object.assign(new Error(`This platform is available only on: ${describeEnabledChains()}.`), { statusCode: 400 });
   }
   return id;
 }
@@ -122,7 +129,7 @@ app.post('/api/financial/chat', async (req, res) => {
     if (!smartAccountAddress) return res.status(400).json({ error: 'smartAccountAddress is required' });
     if (!userId) return res.status(400).json({ error: 'userId (EOA address) is required' });
 
-    const resolvedChainId = requireChainId(chainId || 421614);
+    const resolvedChainId = requireChainId(chainId || DEFAULT_CHAIN_ID);
     requireAddress(smartAccountAddress, 'smartAccountAddress');
 
     const result = await runFinancialAgent({
@@ -180,7 +187,7 @@ app.get('/api/financial/portfolio/:chainId/:wallet', async (req, res) => {
 // ── GET /api/financial/market/prices ─────────────────────────────────────────
 app.get('/api/financial/market/prices', async (req, res) => {
   try {
-    const chainId = requireChainId(req.query.chainId || 421614);
+    const chainId = requireChainId(req.query.chainId || DEFAULT_CHAIN_ID);
     const market = await getMarketData(chainId);
     const prices = market ? {
       ETH_USD:  { priceUsd: market.ethPriceUsd, isStale: !market.priceUpdatedAt, updatedAt: market.priceUpdatedAt },
@@ -234,7 +241,7 @@ app.get('/api/financial/uniswap/quote', async (req, res) => {
     if (!tokenIn || !tokenOut || !amountIn) {
       return res.status(400).json({ error: 'tokenIn, tokenOut, and amountIn are required' });
     }
-    const resolvedChainId = requireChainId(chainId || 421614);
+    const resolvedChainId = requireChainId(chainId || DEFAULT_CHAIN_ID);
     requireAddress(tokenIn, 'tokenIn');
     requireAddress(tokenOut, 'tokenOut');
 

@@ -74,6 +74,14 @@ async function main() {
       feedAddress: process.env.AMOY_MOCKAGG || "0x2A60D7e36FC5FDa6e97aE2C7d054656382f730D7",
       minTokenPriceUsd: 0n,
     });
+  } else if (networkName === "base-sepolia") {
+    tokens.push({
+      symbol: "USDC",
+      tokenAddress: process.env.CHAIN_84532_USDC_TOKEN || "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      // No official USDC/USD feed address is baked in here: set CHAIN_84532_USDC_FEED (or deploy a mock aggregator).
+      feedAddress: process.env.CHAIN_84532_USDC_FEED || "",
+      minTokenPriceUsd: 0n,
+    });
   } else if (networkName === "arbitrum-sepolia") {
     tokens.push({
       symbol: "USDC",
@@ -100,6 +108,10 @@ async function main() {
 
   // ── Register each token ───────────────────────────────────────────────────
   for (const t of tokens) {
+    if (!t.feedAddress) {
+      console.log(`\n⚠  Skipping ${t.symbol}: no price feed configured for this network.`);
+      continue;
+    }
     console.log(`\n─── ${t.symbol} ───────────────────────────────────────────`);
     console.log(`  Token : ${t.tokenAddress}`);
     console.log(`  Feed  : ${t.feedAddress}`);

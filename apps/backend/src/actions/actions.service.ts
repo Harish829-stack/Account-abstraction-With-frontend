@@ -6,8 +6,8 @@ import { parseUserOperationEventSuccess, USER_OPERATION_EVENT_TOPIC } from "../c
 import { SyncService } from "../sync/sync.service";
 import { deriveReceiptEffects, RESOURCE_VERIFIERS, type ReceiptLog } from "./action-verifiers";
 import { ActionsRepository } from "./actions.repository";
+import { describeEnabledChains, isChainEnabled } from "../config/chains-env";
 
-const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
 interface RpcReceipt {
   status: string;
   transactionHash: string;
@@ -31,8 +31,8 @@ export class ActionsService {
   ) {}
 
   async submit(input: SubmitActionEventInput) {
-    if (input.chainId !== ARBITRUM_SEPOLIA_CHAIN_ID) {
-      throw new BadRequestException("Only Arbitrum Sepolia (421614) is supported");
+    if (!isChainEnabled(input.chainId)) {
+      throw new BadRequestException(`Chain ${input.chainId} is not enabled (enabled: ${describeEnabledChains()})`);
     }
     if (!input.userOpHash && !input.txHash) {
       throw new BadRequestException("userOpHash or txHash is required");

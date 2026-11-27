@@ -96,7 +96,7 @@ const CardHeader = ({ title, subtitle }) => (
 
 const SCOPES = [
   { id: "native",  emoji: "⚡", name: "Native Transfer", desc: "ETH transfers", suggestions: ['Send 0.001 ETH to 0x1234...', 'Send 0.01 ETH to my friend 3 times'] },
-  { id: "uniswap", emoji: "🦄", name: "Uniswap V3", desc: "Swaps on Arbitrum Sepolia", suggestions: ['Swap 0.001 ETH for USDC', 'Swap 0.001 ETH for USDC 3 times'] },
+  { id: "uniswap", emoji: "🦄", name: "Uniswap V3", desc: "Swaps on the active network", suggestions: ['Swap 0.001 ETH for USDC', 'Swap 0.001 ETH for USDC 3 times'] },
   { id: "erc20",   emoji: "💸", name: "ERC-20",     desc: "USDC transfers + Aave deposits", suggestions: ['Send 0.5 USDC to 0x1234...', 'Deposit 100 USDC into Aave', 'Send 1 USDC to my friend 3 times'] }
 ];
 

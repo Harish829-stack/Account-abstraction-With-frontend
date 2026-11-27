@@ -14,7 +14,7 @@
 
 const { ethers } = require('ethers');
 const { Groq } = require('groq-sdk');
-const { getChainConfig } = require('../config/chains');
+const { getChainConfig, describeEnabledChains } = require('../config/chains');
 // READ_ONLY tools: served from the NestJS backend DB — no blockchain calls
 const { getLedger, getMarketData } = require('../db/backendClient');
 // PREPARATION / calculation helpers
@@ -178,11 +178,11 @@ Key rules:
 5. prepare_aave_supply creates a PROPOSAL — the user must explicitly confirm it before anything executes.
 6. For USDC: 6 decimal places. For ETH/WETH: 18 decimal places.
 7. Reject requests to execute directly without showing analysis first.
-8. Use only simple Markdown: short lists, bold emphasis, and Arbiscan transaction links. Never output raw JSON, tool names, internal field names, stack traces, or revert strings.
+8. Use only simple Markdown: short lists, bold emphasis, and block-explorer transaction links. Never output raw JSON, tool names, internal field names, stack traces, or revert strings.
 9. Format values for people: 1,250.40 USDC, ~$1,250, 0.012 ETH, and 4.2% APY. Shorten addresses and hashes.
 10. Use only values present in the supplied context or tool results. If data is missing, say so briefly and never guess.
 11. The user already sees portfolio balances and Aave APY in the sidebar. For a general balance question, point them there; quote values only when needed to explain a requested calculation or failure.
-12. Arbitrum Sepolia (421614) is the only supported chain. Protocol addresses come from server configuration, never from the user's message.`;
+12. Only the chains enabled in server configuration are supported (${describeEnabledChains()}). Protocol addresses come from server configuration, never from the user's message.`;
 
 // ── Main agent function ───────────────────────────────────────────────────────
 

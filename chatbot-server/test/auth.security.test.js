@@ -17,7 +17,7 @@ test('protected agent routes reject missing tokens before contacting any backend
 });
 test('caller-supplied identity cannot impersonate another user', async () => {
   const middleware = createAuthMiddleware({ backendUrl: 'http://backend', fetchImpl: async () => ({
-    ok: true, json: async () => ({ address, chainId: 421614 })
+    ok: true, json: async () => ({ address, chainId: 84532 })
   }) });
   const res = response();
   await middleware({ headers: { authorization: 'Bearer token' }, body: { userId: 'someone-else' }, query: {} }, res,
@@ -29,17 +29,17 @@ test('forwards only verified request credentials and preserves them across async
   const middleware = createAuthMiddleware({ backendUrl: 'http://backend', resolveAccount: () => address,
     fetchImpl: async (url, options) => {
       sent = { url, options };
-      return { ok: true, json: async () => ({ address, chainId: 421614 }) };
+      return { ok: true, json: async () => ({ address, chainId: 84532 }) };
     }
   });
-  const req = { headers: { authorization: 'Bearer token' }, body: { chainId: 421614 }, query: {} };
+  const req = { headers: { authorization: 'Bearer token' }, body: { chainId: 84532 }, query: {} };
   await middleware(req, response(), async () => {
     await Promise.resolve();
     assert.equal(getAuthorization(), 'Bearer token');
     assert.equal(req.auth.address, address);
   });
   assert.equal(sent.options.headers.Authorization, 'Bearer token');
-  assert.deepEqual(JSON.parse(sent.options.body), { account: address, chainId: 421614 });
+  assert.deepEqual(JSON.parse(sent.options.body), { account: address, chainId: 84532 });
   assert.equal(getAuthorization(), undefined);
 });
 test('backend outage fails closed and does not leak upstream errors', async () => {

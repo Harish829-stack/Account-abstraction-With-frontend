@@ -1,16 +1,41 @@
 import { readStoredJson, writeStoredJson } from "../utils/storage";
 import { NEXUS, SMART_SESSIONS } from "../utils/nexus";
+import catalog from "./chain-catalog.json";
 
 const env = import.meta.env;
-export const ARBITRUM_SEPOLIA_CHAIN_ID = 421614;
-export const ARBITRUM_SEPOLIA_EXPLORER_URL = (env.VITE_ARBITRUM_SEPOLIA_EXPLORER_URL || "https://sepolia.arbiscan.io").replace(/\/$/, "");
-const CANONICAL_MOCK_USDC = "0x4665ed736379C8B1BeDe411EBcDA607dd4cab96E";
-const SEPOLIA_MOCK_WETH = "0xC558DBdd856501FCd9aaF1E62eae57A9F0629a3c";
-const ARBITRUM_SEPOLIA_WETH = "0x980B3b374e3c40ffBf522c74C3470D4E01B7c773";
-const AAVE_YIELD_POOL_V2 = "0xd5263f6Bc6fcD4e969E5F4ffF89359989b52831A";
-const MOCK_UNISWAP_ROUTER = "0x1e473E7A8C2EB73B744321D4CFD73195B1Ed996F";
-const SEPOLIA_UNISWAP_QUOTER = "0xedEa35800073054Fe6b994d240C0303756Bd0453";
-const ARBITRUM_SEPOLIA_UNISWAP_QUOTER = "0x27f9712A3d0335c49ae639e1F1C1c52E58c28f2A";
+
+// Which chains this frontend serves is decided by VITE_ENABLED_CHAIN_IDS in frontend/.env
+// (comma separated, first one is the default unless VITE_DEFAULT_CHAIN_ID names another).
+// Per-chain values come from VITE_CHAIN_<id>_* (RPC_URL, BUNDLER_URL, EXPLORER_URL, PAYMASTER,
+// USDC_TOKEN, WETH_TOKEN, PRICE_FEED, MULTISIG_PROXY, AAVE_POOL, UNISWAP_ROUTER, UNISWAP_QUOTER).
+const CONTRACT_ENV = {
+  PAYMASTER: "paymaster",
+  USDC_TOKEN: "usdcToken",
+  WETH_TOKEN: "wethToken",
+  EURC_TOKEN: "eurcToken",
+  PRICE_FEED: "priceFeed",
+  MULTISIG_PROXY: "multisigProxy",
+  AAVE_POOL: "aavePool",
+  UNISWAP_ROUTER: "uniswapRouter",
+  UNISWAP_QUOTER: "uniswapQuoter",
+};
+
+export function parseEnabledChainIds(raw) {
+  const ids = String(raw || "").split(",").map((part) => part.trim()).filter(Boolean).map(Number);
+  for (const id of ids) {
+    if (!Number.isSafeInteger(id) || !catalog.chains[String(id)]) {
+      throw new Error(`VITE_ENABLED_CHAIN_IDS lists chain ${id}, which is not in chain-catalog.json`);
+    }
+  }
+  return Array.from(new Set(ids));
+}
+
+const ENABLED_CHAIN_IDS = parseEnabledChainIds(env.VITE_ENABLED_CHAIN_IDS);
+if (ENABLED_CHAIN_IDS.length === 0) {
+  console.error("VITE_ENABLED_CHAIN_IDS is empty: set it in frontend/.env (for example 84532 for Base Sepolia).");
+}
+const requestedDefault = Number(env.VITE_DEFAULT_CHAIN_ID);
+const DEFAULT_CHAIN_ID = ENABLED_CHAIN_IDS.includes(requestedDefault) ? requestedDefault : ENABLED_CHAIN_IDS[0];
 
 // Official Nexus 1.3.3 + SmartSessions addresses are canonical constants (never from env or the
 // config API). Only the project's own v2 modules are deployment-specific.
@@ -30,165 +55,40 @@ export const SHARED_CONTRACTS = {
   WEBAUTHN_VALIDATOR: env.VITE_WEBAUTHN_VALIDATOR,
 };
 
-const getAmoyBundlerUrl = () => {
-  if (env.VITE_PIMLICO_BUNDLER_URL) {
-    return env.VITE_PIMLICO_BUNDLER_URL.replace("137", "80002");
+function buildChain(chainId) {
+  const entry = catalog.chains[String(chainId)];
+  const read = (suffix) => String(env[`VITE_CHAIN_${chainId}_${suffix}`] || "").trim();
+  const contracts = {};
+  for (const [suffix, key] of Object.entries(CONTRACT_ENV)) {
+    const value = read(suffix) || entry.defaults[key];
+    if (value) contracts[key] = value;
   }
-  return env.VITE_SKANDHA_RPC_URL?.replace("11155111", "80002") || "";
-};
-
-export const CHAIN_REGISTRY = [
-  {
-    chainId: 11155111,
-    name: "Sepolia",
-    isTestnet: true,
-    isActive: false,
-    viewOnly: true,
-    rpcUrl: env.VITE_SEPOLIA_RPC_URL,
-    bundlerUrl: env.VITE_SEPOLIA_BUNDLER_URL || env.VITE_SKANDHA_RPC_URL,
-    explorerUrl: "https://sepolia.etherscan.io",
-    explorerApiUrl: "https://api.etherscan.io/v2/api",
-    explorerApiChainId: 11155111,
-    nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
-    minPriorityFeeWei: "1500000000",
-    minFeeWei: "5000000000",
-    contracts: {
-      paymaster: env.VITE_PAYMASTER,
-      usdcToken: env.VITE_USDC_TOKEN || CANONICAL_MOCK_USDC,
-      wethToken: env.VITE_WETH_TOKEN || SEPOLIA_MOCK_WETH,
-      eurcToken: "0x08210f9170f89ab7658f0b5e3ff39b0e03c594d4",
-      priceFeed: env.VITE_SEPOLIA_PRICE_FEED || "0x694AA1769357215DE4FAC081bf1f309aDC325306",
-      multisigProxy: env.VITE_MULTISIG_PROXY,
-      aavePool: env.VITE_AAVE_YIELD_POOL || AAVE_YIELD_POOL_V2,
-      uniswapRouter: env.VITE_UNISWAP_ROUTER || MOCK_UNISWAP_ROUTER,
-      uniswapQuoter: env.VITE_UNISWAP_QUOTER || SEPOLIA_UNISWAP_QUOTER,
-    },
-    switchNetwork: {
-      chainName: "Sepolia Test Network",
-      rpcUrls: [env.VITE_SEPOLIA_RPC_URL || "https://rpc.sepolia.org"],
-      blockExplorerUrls: ["https://sepolia.etherscan.io"],
-    },
-  },
-  {
-    chainId: 80002,
-    name: "Polygon Amoy",
-    isTestnet: true,
-    isActive: false,
-    viewOnly: true,
-    rpcUrl: env.VITE_AMOY_RPC_URL,
-    bundlerUrl: getAmoyBundlerUrl(),
-    explorerUrl: "https://amoy.polygonscan.com",
-    explorerApiUrl: "https://api.etherscan.io/v2/api",
-    explorerApiChainId: 80002,
-    nativeCurrency: { name: "POL", symbol: "POL", decimals: 18 },
-    minPriorityFeeWei: "30000000000",
-    minFeeWei: "35000000000",
-    contracts: {
-      paymaster: env.VITE_PAYMASTER,
-      usdcToken: CANONICAL_MOCK_USDC,
-      priceFeed: env.VITE_MOCK_AGGREGATOR,
-      multisigProxy: env.VITE_MULTISIG_PROXY,
-    },
-    switchNetwork: {
-      chainName: "Polygon Amoy Testnet",
-      rpcUrls: [env.VITE_AMOY_RPC_URL || "https://rpc-amoy.polygon.technology/"],
-      blockExplorerUrls: ["https://amoy.polygonscan.com/"],
-    },
-  },
-  {
-    chainId: 17000,
-    name: "Holesky",
-    isTestnet: true,
-    isActive: false,
-    viewOnly: true,
-    rpcUrl: "",
-    bundlerUrl: "",
-    explorerUrl: "https://holesky.etherscan.io",
-    explorerApiUrl: "https://api.etherscan.io/v2/api",
-    explorerApiChainId: 17000,
-    nativeCurrency: { name: "Holesky Ether", symbol: "ETH", decimals: 18 },
-    minPriorityFeeWei: "1500000000",
-    minFeeWei: "5000000000",
-    contracts: {},
-    switchNetwork: {
-      chainName: "Holesky Testnet",
-      rpcUrls: ["https://ethereum-holesky-rpc.publicnode.com"],
-      blockExplorerUrls: ["https://holesky.etherscan.io"],
-    },
-  },
-  {
-    chainId: 84532,
-    name: "Base Sepolia",
-    isTestnet: true,
-    isActive: false,
-    viewOnly: true,
-    rpcUrl: "",
-    bundlerUrl: "",
-    explorerUrl: "https://sepolia.basescan.org",
-    explorerApiUrl: "https://api.etherscan.io/v2/api",
-    explorerApiChainId: 84532,
-    nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
-    minPriorityFeeWei: "1500000000",
-    minFeeWei: "5000000000",
-    contracts: {},
-    switchNetwork: {
-      chainName: "Base Sepolia",
-      rpcUrls: ["https://sepolia.base.org"],
-      blockExplorerUrls: ["https://sepolia.basescan.org"],
-    },
-  },
-  {
-    chainId: 421614,
-    name: "Arbitrum Sepolia",
-    isTestnet: true,
+  const rpcUrl = read("RPC_URL") || entry.defaultRpcUrl;
+  const explorerUrl = (read("EXPLORER_URL") || entry.explorerUrl).replace(/\/$/, "");
+  return {
+    chainId,
+    name: entry.name,
+    isTestnet: entry.isTestnet,
     isActive: true,
     viewOnly: false,
-    rpcUrl: env.VITE_ARBITRUM_SEPOLIA_RPC_URL || "https://sepolia-rollup.arbitrum.io/rpc",
-    bundlerUrl: env.VITE_ARBITRUM_SEPOLIA_BUNDLER_URL || "",
-    explorerUrl: ARBITRUM_SEPOLIA_EXPLORER_URL,
-    explorerApiUrl: "https://api-sepolia.arbiscan.io/api",
-    explorerApiChainId: 421614,
-    nativeCurrency: { name: "Arbitrum Sepolia Ether", symbol: "ETH", decimals: 18 },
-    minPriorityFeeWei: "150000000",
-    minFeeWei: "500000000",
-    contracts: {
-      paymaster: env.VITE_PAYMASTER,
-      usdcToken: env.VITE_USDC_TOKEN || CANONICAL_MOCK_USDC,
-      wethToken: env.VITE_WETH_TOKEN || ARBITRUM_SEPOLIA_WETH,
-      priceFeed: env.VITE_ARBITRUM_SEPOLIA_PRICE_FEED || "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
-      multisigProxy: env.VITE_MULTISIG_PROXY,
-      aavePool: env.VITE_AAVE_YIELD_POOL || AAVE_YIELD_POOL_V2,
-      uniswapRouter: env.VITE_UNISWAP_ROUTER || MOCK_UNISWAP_ROUTER,
-      uniswapQuoter: env.VITE_UNISWAP_QUOTER || ARBITRUM_SEPOLIA_UNISWAP_QUOTER,
-    },
+    rpcUrl,
+    bundlerUrl: read("BUNDLER_URL"),
+    explorerUrl,
+    explorerApiUrl: entry.explorerApiUrl,
+    explorerApiChainId: chainId,
+    nativeCurrency: entry.nativeCurrency,
+    minPriorityFeeWei: entry.minPriorityFeeWei,
+    minFeeWei: entry.minFeeWei,
+    contracts,
     switchNetwork: {
-      chainName: "Arbitrum Sepolia",
-      rpcUrls: [env.VITE_ARBITRUM_SEPOLIA_RPC_URL || "https://sepolia-rollup.arbitrum.io/rpc"],
-      blockExplorerUrls: [ARBITRUM_SEPOLIA_EXPLORER_URL],
+      chainName: entry.name,
+      rpcUrls: [rpcUrl],
+      blockExplorerUrls: [explorerUrl],
     },
-  },
-  {
-    chainId: 11155420,
-    name: "Optimism Sepolia",
-    isTestnet: true,
-    isActive: false,
-    viewOnly: true,
-    rpcUrl: "",
-    bundlerUrl: "",
-    explorerUrl: "https://sepolia-optimism.etherscan.io",
-    explorerApiUrl: "https://api.etherscan.io/v2/api",
-    explorerApiChainId: 11155420,
-    nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
-    minPriorityFeeWei: "1500000000",
-    minFeeWei: "5000000000",
-    contracts: {},
-    switchNetwork: {
-      chainName: "Optimism Sepolia",
-      rpcUrls: ["https://sepolia.optimism.io"],
-      blockExplorerUrls: ["https://sepolia-optimism.etherscan.io"],
-    },
-  },
-];
+  };
+}
+
+export const CHAIN_REGISTRY = ENABLED_CHAIN_IDS.map(buildChain);
 
 const CONFIG_CACHE_KEY = "aa_wallet_config";
 let configLoadPromise = null;
@@ -218,7 +118,7 @@ function applyRemoteConfig(config) {
 
   const staticByChainId = new Map(CHAIN_REGISTRY.map((chain) => [chain.chainId, chain]));
   const remoteChains = config.chains
-    .filter((chain) => Number(chain.chainId) === ARBITRUM_SEPOLIA_CHAIN_ID)
+    .filter((chain) => ENABLED_CHAIN_IDS.includes(Number(chain.chainId)))
     .map((chain) => {
     const staticChain = staticByChainId.get(chain.chainId) || {};
     return {
@@ -227,7 +127,8 @@ function applyRemoteConfig(config) {
       // Priority to local frontend .env for RPCs (to support WSS override)
       rpcUrl: staticChain.rpcUrl || chain.rpcUrl,
       bundlerUrl: staticChain.bundlerUrl || chain.bundlerUrl,
-      explorerUrl: ARBITRUM_SEPOLIA_EXPLORER_URL,
+      explorerUrl: staticChain.explorerUrl || chain.explorerUrl,
+      contracts: { ...(chain.contracts || {}), ...(staticChain.contracts || {}) },
       isActive: true,
       viewOnly: false,
     };
@@ -280,10 +181,8 @@ export async function refreshRemoteConfig() {
 applyRemoteConfig(readCachedConfig());
 void loadRemoteConfig();
 
-export function getSupportedChains({ includeViewOnly = false } = {}) {
-  return CHAIN_REGISTRY.filter((chain) =>
-    chain.chainId === ARBITRUM_SEPOLIA_CHAIN_ID && (chain.isActive || (includeViewOnly && chain.viewOnly))
-  );
+export function getSupportedChains() {
+  return CHAIN_REGISTRY.filter((chain) => chain.isActive && !chain.viewOnly);
 }
 
 export function getSupportedChainIds(options) {
@@ -291,12 +190,15 @@ export function getSupportedChainIds(options) {
 }
 
 export function getDefaultChainId() {
-  return ARBITRUM_SEPOLIA_CHAIN_ID;
+  return DEFAULT_CHAIN_ID;
+}
+
+export function getDefaultChainName() {
+  return getChainConfig(DEFAULT_CHAIN_ID)?.name || "the configured network";
 }
 
 export function getChainConfig(chainId = getDefaultChainId()) {
   const id = Number(chainId);
-  if (id !== ARBITRUM_SEPOLIA_CHAIN_ID) return null;
   return CHAIN_REGISTRY.find((chain) => chain.chainId === id) || null;
 }
 
@@ -318,10 +220,13 @@ export function getBundlerUrl(chainId) {
   return getChainConfig(chainId)?.bundlerUrl || "";
 }
 
+export function getExplorerOrigins() {
+  return CHAIN_REGISTRY.map((chain) => chain.explorerUrl).filter(Boolean);
+}
+
 export function getExplorerTxUrl(chainId, txHash) {
-  return Number(chainId) === ARBITRUM_SEPOLIA_CHAIN_ID && txHash
-    ? `${ARBITRUM_SEPOLIA_EXPLORER_URL}/tx/${txHash}`
-    : "";
+  const chain = getChainConfig(chainId);
+  return chain && txHash ? `${chain.explorerUrl}/tx/${txHash}` : "";
 }
 
 export function getChainContracts(chainId) {

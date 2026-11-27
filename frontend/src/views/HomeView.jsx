@@ -24,7 +24,7 @@ import {
   IEntryPointABI,
   SmartAccountABI,
 } from "../utils/abis";
-import { getSupportedChains } from "../config/chains";
+import { getDefaultChainName, getSupportedChains } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { ActionTag } from "../constants/actionTags";
 import {
@@ -195,7 +195,7 @@ function ConnectedDashboard() {
     : "Predicted";
   const isCheckingAgentStatus =
     smartAccountStatus === "checking" || loadingModules;
-  const chainLabel = "Arbitrum Sepolia";
+  const chainLabel = getDefaultChainName();
   const fmtUsdShort = (value) =>
     `$${Number(value || 0).toLocaleString("en-US", {
       minimumFractionDigits: 2,
@@ -1412,7 +1412,7 @@ function LandingPage() {
                 <span></span> agent demo active
               </div>
               <div className="new-agent-meta">
-                Arbitrum Sepolia
+                {getDefaultChainName()}
               </div>
             </div>
             <div className="new-agent-grid">

@@ -18,7 +18,11 @@ async function main() {
   // Deploy MultiTokenPaymaster via CREATE3
   console.log("\n--- Deploying MultiTokenPaymaster ---");
   const entryPointAddress = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"; // v0.7 EntryPoint
-  const nativeUsdFeedSepolia = "0x694AA1769357215DE4FAC081bf1f309aDC325306"; // ETH/USD
+  // Real Chainlink native/USD feeds for chains that have one (override with CHAIN_<id>_PRICE_FEED).
+  const realNativeUsdFeeds: Record<string, string> = {
+    "11155111": "0x694AA1769357215DE4FAC081bf1f309aDC325306", // Sepolia ETH/USD
+    "84532": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",    // Base Sepolia ETH/USD
+  };
 
   const PaymasterArtifact = await ethers.getContractFactory("contracts/Erc20Paymaster.sol:MultiTokenPaymaster");
   
@@ -50,8 +54,9 @@ async function main() {
     fs.writeFileSync(envPath, envContent);
     console.log(`Saved ${envKey} to .env`);
   } else {
-    // Sepolia or others
-    nativeUsdFeed = nativeUsdFeedSepolia; 
+    // Chains with a real Chainlink feed (Sepolia, Base Sepolia, ...) or an explicit override
+    nativeUsdFeed = process.env[`CHAIN_${chainId}_PRICE_FEED`] || realNativeUsdFeeds[chainId.toString()];
+    if (!nativeUsdFeed) throw new Error(`No native/USD price feed known for chain ${chainId}; set CHAIN_${chainId}_PRICE_FEED`);
   }
   
   const paymasterTx = await PaymasterArtifact.getDeployTransaction(deployer.address, entryPointAddress, nativeUsdFeed);

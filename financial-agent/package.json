@@ -4,6 +4,7 @@
   "description": "Isolated Financial Intelligence Agent for AA Smart Wallet platform",
   "main": "server.js",
   "scripts": {
+    "test": "node --test test/*.test.js",
     "dev": "node --watch server.js",
     "start": "node server.js",
     "db:generate": "prisma generate --schema=./prisma/schema.prisma",

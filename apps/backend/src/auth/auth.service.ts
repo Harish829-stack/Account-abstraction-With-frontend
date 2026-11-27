@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { getAddress, verifyMessage } from "ethers";
 import { RedisService } from "../redis/redis.service";
 import { AuthRepository } from "./auth.repository";
+import { isChainEnabled } from "../config/chains-env";
 
 const CHALLENGE_SECONDS = 300;
 const SESSION_SECONDS = 900;
@@ -52,7 +53,7 @@ export class AuthService {
     try { checksumAddress = getAddress(address); }
     catch { throw new BadRequestException("address must be a valid Ethereum address"); }
     const chain = await this.repository.findChain(chainId);
-    if (!chain?.isActive || chain.viewOnly || chainId !== 421614) {
+    if (!chain?.isActive || chain.viewOnly || !isChainEnabled(chainId)) {
       throw new BadRequestException("Authentication requires an active supported chain");
     }
     const clientHash = createHash("sha256").update(client).digest("hex");

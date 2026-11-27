@@ -7,7 +7,7 @@ function getAuthorization() {
   return requestContext.getStore()?.authorization;
 }
 
-function createAuthMiddleware({ backendUrl, resolveAccount = () => undefined, fetchImpl = fetch }) {
+function createAuthMiddleware({ backendUrl, defaultChainId, resolveAccount = () => undefined, fetchImpl = fetch }) {
   const base = (backendUrl || '').replace(/\/$/, '');
   return async (req, res, next) => {
     const authorization = req.headers.authorization;
@@ -17,7 +17,7 @@ function createAuthMiddleware({ backendUrl, resolveAccount = () => undefined, fe
     if (!base) return res.status(503).json({ code: 'AUTH_UNAVAILABLE', error: 'Authentication is unavailable.' });
     try {
       const account = resolveAccount(req);
-      const chainId = Number(req.query?.chainId || req.body?.chainId || 421614);
+      const chainId = Number(req.query?.chainId || req.body?.chainId || defaultChainId);
       const response = await fetchImpl(`${base}/auth/authorize`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json', Authorization: authorization },

@@ -14,7 +14,7 @@ function toPublicError(error, fallback = 'We could not complete that request. Pl
         return { code: 'SPEND_LIMIT', error: "This amount is above the assistant's spending limit." };
     }
     if (message.includes('network') || message.includes('chain')) {
-        return { code: 'WRONG_NETWORK', error: 'Switch to Arbitrum Sepolia and try again.' };
+        return { code: 'WRONG_NETWORK', error: 'Switch to the network this app is configured for and try again.' };
     }
     if (message.includes('timeout') || message.includes('timed out')) {
         return { code: 'TIMEOUT', error: 'Confirmation is taking longer than expected. Check History before trying again.' };

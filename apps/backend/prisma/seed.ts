@@ -15,41 +15,30 @@ async function main() {
   }
 
   for (const chainConfig of CHAIN_CONFIG_SEED) {
+    const data = {
+      name: chainConfig.name,
+      rpcUrl: chainConfig.rpcUrl,
+      bundlerUrl: chainConfig.bundlerUrl,
+      explorerUrl: chainConfig.explorerUrl,
+      explorerApiUrl: chainConfig.explorerApiUrl,
+      explorerApiChainId: chainConfig.explorerApiChainId,
+      nativeSymbol: chainConfig.nativeCurrency.symbol,
+      nativeName: chainConfig.nativeCurrency.name,
+      nativeDecimals: chainConfig.nativeCurrency.decimals,
+      isTestnet: chainConfig.isTestnet,
+      isActive: chainConfig.isActive,
+      viewOnly: chainConfig.viewOnly,
+      minPriorityFeeWei: chainConfig.minPriorityFeeWei,
+      minFeeWei: chainConfig.minFeeWei
+    };
+    // ENABLED_CHAIN_IDS in .env is the source of truth for which chains are active, so the
+    // enabled flag and endpoints are re-synced on every start, even in bootstrap mode.
     const chain = await prisma.chain.upsert({
       where: { chainId: chainConfig.chainId },
-      update: bootstrapOnly ? {} : {
-        name: chainConfig.name,
-        rpcUrl: chainConfig.rpcUrl,
-        bundlerUrl: chainConfig.bundlerUrl,
-        explorerUrl: chainConfig.explorerUrl,
-        explorerApiUrl: chainConfig.explorerApiUrl,
-        explorerApiChainId: chainConfig.explorerApiChainId,
-        nativeSymbol: chainConfig.nativeCurrency.symbol,
-        nativeName: chainConfig.nativeCurrency.name,
-        nativeDecimals: chainConfig.nativeCurrency.decimals,
-        isTestnet: chainConfig.isTestnet,
-        isActive: chainConfig.isActive,
-        viewOnly: chainConfig.viewOnly,
-        minPriorityFeeWei: chainConfig.minPriorityFeeWei,
-        minFeeWei: chainConfig.minFeeWei
-      },
-      create: {
-        chainId: chainConfig.chainId,
-        name: chainConfig.name,
-        rpcUrl: chainConfig.rpcUrl,
-        bundlerUrl: chainConfig.bundlerUrl,
-        explorerUrl: chainConfig.explorerUrl,
-        explorerApiUrl: chainConfig.explorerApiUrl,
-        explorerApiChainId: chainConfig.explorerApiChainId,
-        nativeSymbol: chainConfig.nativeCurrency.symbol,
-        nativeName: chainConfig.nativeCurrency.name,
-        nativeDecimals: chainConfig.nativeCurrency.decimals,
-        isTestnet: chainConfig.isTestnet,
-        isActive: chainConfig.isActive,
-        viewOnly: chainConfig.viewOnly,
-        minPriorityFeeWei: chainConfig.minPriorityFeeWei,
-        minFeeWei: chainConfig.minFeeWei
-      }
+      update: bootstrapOnly
+        ? { isActive: data.isActive, viewOnly: data.viewOnly, ...(chainConfig.isActive ? { rpcUrl: data.rpcUrl, bundlerUrl: data.bundlerUrl } : {}) }
+        : data,
+      create: { chainId: chainConfig.chainId, ...data }
     });
 
     for (const [key, address] of Object.entries(chainConfig.contracts)) {
