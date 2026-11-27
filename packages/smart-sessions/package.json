@@ -1,0 +1,20 @@
+{
+  "name": "@aa/smart-sessions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Helpers for the canonical ERC-7579 SmartSessions v1 module on our Nexus 1.2.1 accounts (agent session keys).",
+  "main": "index.js",
+  "module": "index.mjs",
+  "types": "index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "import": "./index.mjs", "require": "./index.js", "default": "./index.js" },
+    "./canonical-deployments.json": "./canonical-deployments.json"
+  },
+  "files": ["index.js", "index.mjs", "index.d.ts", "canonical-deployments.json", "scripts"],
+  "scripts": {
+    "test": "node --test test/unit.test.cjs",
+    "test:e2e": "node test/e2e.local.cjs",
+    "deploy:canonical": "node scripts/deploy-canonical.cjs"
+  },
+  "peerDependencies": { "ethers": "^6.13.0" }
+}
