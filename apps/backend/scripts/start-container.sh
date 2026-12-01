@@ -19,4 +19,5 @@ done
 # configuration that an administrator has already changed.
 PRISMA_SEED_MODE=bootstrap npx prisma db seed
 
-exec npm run start:prod
+# exec node directly (not npm) so SIGTERM reaches the app and graceful shutdown runs.
+exec node dist/src/main.js

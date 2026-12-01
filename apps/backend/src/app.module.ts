@@ -15,11 +15,17 @@ import { SyncModule } from "./sync/sync.module";
 import { ActionsModule } from "./actions/actions.module";
 import { UserOpsModule } from "./user-ops/user-ops.module";
 import { AuthModule } from "./auth/auth.module";
+import { WebhooksModule } from "./webhooks/webhooks.module";
+import { RpcModule } from "./common/rpc/rpc.module";
+import { EventsModule } from "./events/events.module";
+import { AaProxyModule } from "./aa-proxy/aa-proxy.module";
 
 @Module({
   imports: [
     NestConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
+    RpcModule,
+    EventsModule,
     RedisModule,
     AuthModule,
     AppConfigModule,
@@ -31,6 +37,8 @@ import { AuthModule } from "./auth/auth.module";
     ReceiptsModule,
     HealthModule,
     IndexerModule,
+    WebhooksModule,
+    AaProxyModule,
     ObservabilityModule,
     SyncModule,
     ActionsModule,

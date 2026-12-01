@@ -27,7 +27,8 @@ export class ActionsRepository {
     hash: string,
     input: { status: "confirmed" | "reverted"; txHash: string; receipt: unknown }
   ): Promise<void> {
-    await this.prisma.userOperation.update({
+    // updateMany: the op may not be stored (app never reported it); that is not an error for an on-chain-verified receipt.
+    await this.prisma.userOperation.updateMany({
       where: { hash },
       data: {
         status: input.status,

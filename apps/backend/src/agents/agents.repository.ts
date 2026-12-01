@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import type { CreateAgentInput, RevokeAgentInput } from "./agents.types";
+import { ACCOUNT_ORDER, accountWhere } from "../common/account-lookup";
 
 @Injectable()
 export class AgentsRepository {
@@ -17,22 +18,13 @@ export class AgentsRepository {
   }
 
   findSmartAccount(address: string, chainId: number) {
-    return this.prisma.smartAccount.findUnique({
-      where: { chainId_address: { chainId, address } }
-    });
+    return this.prisma.smartAccount.findFirst({ where: accountWhere(address, chainId), orderBy: ACCOUNT_ORDER });
   }
 
-  upsertSmartAccount(address: string, ownerEoa: string, chainId: number) {
-    return this.prisma.smartAccount.upsert({
-      where: { chainId_address: { chainId, address } },
-      update: { ownerEoa },
-      create: {
-        address,
-        ownerEoa,
-        chainId,
-        salt: "0x"
-      }
-    });
+  async upsertSmartAccount(address: string, ownerEoa: string, chainId: number) {
+    const existing = await this.prisma.smartAccount.findFirst({ where: accountWhere(address, chainId), orderBy: ACCOUNT_ORDER });
+    if (existing) return this.prisma.smartAccount.update({ where: { id: existing.id }, data: { ownerEoa } });
+    return this.prisma.smartAccount.create({ data: { address, ownerEoa, chainId, salt: "0x" } });
   }
 
   upsertAgent(input: CreateAgentInput, smartAccountId: number, rawPermissions?: Prisma.InputJsonValue) {

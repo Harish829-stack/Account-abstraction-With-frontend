@@ -5,8 +5,6 @@ const axios = require('axios');
 const { ethers } = require('ethers');
 const { Groq } = require('groq-sdk');
 const {
-    toHex,
-    packUserOp,
     encodeERC7579Single,
     encodeERC7579Batch,
     encodeUniswapSwap,
@@ -16,10 +14,20 @@ const {
 } = require('./userOpBuilder');
 const { resolvePaymasterRoute } = require('./paymasterRouter');
 const { toPublicError } = require('./errorTranslator');
-const { isBlockedSelector, isToolAllowed } = require('./securityPolicy');
+const { isToolAllowed } = require('./securityPolicy');
 const { ActionTag } = require('@aa/action-tags');
 const smartSessions = require('@aa/smart-sessions');
 const { getStubSignature } = require('./stubSignature');
+const {
+    MAX_MESSAGE_CHARS,
+    createIdempotencyStore,
+    createKeyedLock,
+    createProviderCache,
+    minOutAfterSlippage,
+    parsePositiveAmount,
+    parseRecipient,
+    parseRepeat
+} = require('./chatSafety');
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
 const { loadChains } = require('./chains');
@@ -37,10 +45,18 @@ const TOOL_ACTION_TAGS = Object.freeze({
 });
 
 const app = express();
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY === 'true');
 const parseCorsOrigins = () => {
     const raw = process.env.CHATBOT_CORS_ORIGINS || process.env.CORS_ORIGINS || '';
     const origins = raw.split(',').map((origin) => origin.trim()).filter(Boolean);
-    return origins.length > 0 ? origins : '*';
+    if (origins.length > 0) return origins;
+    // Never default to "any origin" in production; local development keeps working with the Vite dev server.
+    if (process.env.NODE_ENV === 'production') {
+        console.warn('CHATBOT_CORS_ORIGINS is not set: cross-origin browser requests are refused.');
+        return false;
+    }
+    return ['http://localhost:5173', 'http://127.0.0.1:5173'];
 };
 
 const createRateLimiter = () => {
@@ -48,6 +64,10 @@ const createRateLimiter = () => {
     if (!Number.isFinite(maxRequests) || maxRequests <= 0) return null;
     const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 60000);
     const hits = new Map();
+    setInterval(() => {
+        const now = Date.now();
+        for (const [key, value] of hits) if (value.resetAt <= now) hits.delete(key);
+    }, Math.max(windowMs, 10000)).unref();
     return (req, res, next) => {
         const now = Date.now();
         const key = req.ip || req.socket.remoteAddress || 'unknown';
@@ -85,7 +105,11 @@ app.use('/api', (req, res, next) => {
     next();
 });
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+// Bounded model calls: a hung LLM request must not hold the HTTP request (and the account lock) forever.
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: Number(process.env.GROQ_TIMEOUT_MS || 30000), maxRetries: 1 });
+const providerFor = createProviderCache();
+const withAccountLock = createKeyedLock();
+const idempotency = createIdempotencyStore();
 const agentStoreApiUrl = (process.env.AGENT_STORE_API_URL || process.env.CONFIG_API_URL || '').replace(/\/$/, '');
 const defaultChainId = chainRegistry.defaultChainId;
 
@@ -159,7 +183,7 @@ async function agentStoreRequest(method, path, data) {
 async function listStoredAgents(smartAccountAddress, chainId) {
     const stored = await agentStoreRequest(
         'get',
-        `/agents?smartAccount=${smartAccountAddress}&chainId=${chainId}`
+        `/agents?smartAccount=${encodeURIComponent(smartAccountAddress)}&chainId=${encodeURIComponent(chainId)}`
     );
     if (!stored) return null;
     return stored;
@@ -168,7 +192,7 @@ async function listStoredAgents(smartAccountAddress, chainId) {
 async function getStoredAgent(smartAccountAddress, chainId, agentAddress) {
     return agentStoreRequest(
         'get',
-        `/agents/internal/${smartAccountAddress}/${agentAddress}?chainId=${chainId}`
+        `/agents/internal/${encodeURIComponent(smartAccountAddress)}/${encodeURIComponent(agentAddress)}?chainId=${encodeURIComponent(chainId)}`
     );
 }
 
@@ -218,9 +242,17 @@ app.post('/api/agent/generate', async (req, res) => {
 
 // Check agent status
 app.get('/api/agent/status/:smartAccountAddress', async (req, res) => {
+    if (!normalizeAddress(req.params.smartAccountAddress)) {
+        return res.status(400).json({ error: 'Invalid smartAccountAddress' });
+    }
     const chainId = getRequestChainId(req);
-    const agents = await listStoredAgents(req.params.smartAccountAddress, chainId);
-    if (!agents) {
+    let agents;
+    try {
+        agents = await listStoredAgents(req.params.smartAccountAddress, chainId);
+    } catch (error) {
+        return res.status(error.response?.status === 403 ? 403 : 503).json(toPublicError(error, 'We could not load the assistants.'));
+    }
+    if (!Array.isArray(agents)) {
         return res.status(400).json({ error: 'Invalid smartAccountAddress' });
     }
 
@@ -336,7 +368,7 @@ app.delete('/api/agent/:smartAccountAddress', async (req, res) => {
         try {
             const agents = await agentStoreRequest(
                 'delete',
-                `/agents/${req.params.smartAccountAddress}?chainId=${getRequestChainId(req)}${req.query.txHashRevoke ? `&txHashRevoke=${req.query.txHashRevoke}` : ''}`
+                `/agents/${encodeURIComponent(req.params.smartAccountAddress)}?chainId=${encodeURIComponent(getRequestChainId(req))}${txHashQuery(req.query.txHashRevoke)}`
             );
             return res.json({ removed: true, agents });
         } catch (error) {
@@ -346,6 +378,12 @@ app.delete('/api/agent/:smartAccountAddress', async (req, res) => {
 
     return res.status(503).json({ error: 'The signing service is unavailable.' });
 });
+
+/** Only a 32-byte hash may be forwarded as txHashRevoke (it is placed in a backend URL). */
+function txHashQuery(value) {
+    if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value)) return '';
+    return `&txHashRevoke=${value}`;
+}
 
 app.post('/api/agent/sync/:smartAccountAddress', async (req, res) => {
     const accountKey = normalizeAddress(req.params.smartAccountAddress);
@@ -379,13 +417,24 @@ app.post('/api/agent/sync/:smartAccountAddress', async (req, res) => {
 });
 
 // Main chat execution
+const chatLimiter = createUserRateLimiter(Number(process.env.CHAT_RATE_LIMIT_PER_MINUTE || 20));
 app.post('/api/chat', async (req, res) => {
-    const { message, smartAccountAddress, agentAddress, chainId } = req.body;
-    if (!message || !smartAccountAddress) {
+    const { message, smartAccountAddress, agentAddress, chainId } = req.body || {};
+    if (typeof message !== 'string' || !message.trim() || !smartAccountAddress) {
         return res.status(400).json({ error: 'Missing message or smartAccountAddress' });
+    }
+    if (message.length > MAX_MESSAGE_CHARS) {
+        return res.status(400).json({ error: `Messages are limited to ${MAX_MESSAGE_CHARS} characters.` });
     }
     if (!agentAddress) {
         return res.status(400).json({ error: 'Missing agentAddress' });
+    }
+    if (!normalizeAddress(smartAccountAddress) || !normalizeAddress(agentAddress)) {
+        return res.status(400).json({ error: 'Invalid smartAccountAddress or agentAddress' });
+    }
+    // Each chat may call the model and send transactions: cap it per signed-in wallet, not only per IP.
+    if (!chatLimiter(req.auth?.address || req.ip)) {
+        return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Please wait a moment.' });
     }
 
     const requestedChainId = Number(chainId || defaultChainId);
@@ -393,31 +442,42 @@ app.post('/api/chat', async (req, res) => {
     if (!localChain) {
         return res.status(400).json({ code: 'WRONG_NETWORK', error: `Chain ${requestedChainId} is not enabled.` });
     }
-    let rpcUrl = localChain.rpcUrl;
-    let bundlerUrl = localChain.bundlerUrl;
-    let activeChainInfo = null;
-    
-    if (agentStoreApiUrl && chainId) {
-        try {
-            const configRes = await axios.get(`${agentStoreApiUrl}/config`);
-            const chainInfo = configRes.data.chains.find(c => c.chainId === Number(chainId));
-            if (chainInfo) {
-                // This service's own .env wins; the backend config only fills gaps.
-                rpcUrl = localChain.rpcUrl || chainInfo.rpcUrl;
-                bundlerUrl = localChain.bundlerUrl || chainInfo.bundlerUrl;
-                activeChainInfo = chainInfo;
-            }
-        } catch (e) {
-            console.warn("Failed to fetch chain config, using this service's own chain settings", e.message);
-        }
+
+    // Retried requests (double click, network blip) must not send the transaction twice.
+    const idempotencyKey = typeof req.get('idempotency-key') === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(req.get('idempotency-key'))
+        ? `${req.auth?.address}|${requestedChainId}|${req.get('idempotency-key')}` : null;
+    if (idempotencyKey) {
+        const previous = idempotency.get(idempotencyKey);
+        if (previous) return res.status(previous.status).json(previous.body);
     }
-    const chainProvider = rpcUrl.startsWith('wss://') 
-        ? new ethers.WebSocketProvider(rpcUrl) 
-        : new ethers.JsonRpcProvider(rpcUrl);
+    if (idempotencyKey) {
+        // Claim the key now, so a concurrent duplicate is refused instead of sending a second transaction.
+        idempotency.set(idempotencyKey, { status: 409, body: { code: 'IN_PROGRESS', error: 'This request is already being processed.' } });
+        res.on('finish', () => {
+            if (res.statusCode >= 500 || idempotency.get(idempotencyKey)?.status === 409) idempotency.delete(idempotencyKey);
+        });
+    }
+    const reply = (status, body) => {
+        if (idempotencyKey && status < 500) idempotency.set(idempotencyKey, { status, body });
+        return res.status(status).json(body);
+    };
 
+    const activeChainInfo = await getBackendChainInfo(requestedChainId);
+    // This service's own .env wins; the backend config only fills gaps.
+    const rpcUrl = localChain.rpcUrl || activeChainInfo?.rpcUrl;
+    const bundlerUrl = localChain.bundlerUrl || activeChainInfo?.bundlerUrl;
+    if (!rpcUrl || !bundlerUrl) {
+        return res.status(503).json({ code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
+    }
+    let chainProvider;
+    try {
+        chainProvider = providerFor(rpcUrl, requestedChainId);
+    } catch {
+        return res.status(503).json({ code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
+    }
 
-    const config = await getStoredAgent(smartAccountAddress, Number(chainId || defaultChainId), agentAddress).catch((error) => {
-            console.error('[Agent] Failed to load persisted agent:', error.response?.data || error.message);
+    const config = await getStoredAgent(smartAccountAddress, requestedChainId, agentAddress).catch((error) => {
+            console.error('[Agent] Failed to load persisted agent:', error.response?.status || error.message);
             return null;
         });
     if (!config) {
@@ -433,11 +493,15 @@ app.post('/api/chat', async (req, res) => {
     if (runtimeStatus === 'expired') {
         return res.status(400).json({ error: 'Agent access has expired. Create a new agent.' });
     }
+    // Nexus 1.3.3: every agent is a SmartSessions session.
+    if (config.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
+        return res.status(500).json({ code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
+    }
 
     try {
         // 1. Setup tools based on scope
-        let tools = [];
-        let systemPrompt = `You are a helpful Web3 AI assistant. Your job is to translate user requests into function calls.
+        const tools = buildTools(config.scope, localChain);
+        const systemPrompt = `You are a helpful Web3 AI assistant. Your job is to translate user requests into function calls.
         Keep normal replies concise: lead with the answer, then at most three short supporting points.
         Use plain language. Never expose raw JSON, tool names, internal field names, stack traces, or revert strings.
         Do not invent balances, prices, transaction results, addresses, or hashes.
@@ -446,403 +510,368 @@ app.post('/api/chat', async (req, res) => {
         CRITICAL: If the user does not specify a recipient address for a transfer, DO NOT hallucinate an address. You must return a normal text response asking them to provide the recipient address.
         CRITICAL: If the user asks to deposit, supply, invest, or stake USDC into Aave while the active scope is erc20, call aave_supply.`;
 
-        if (config.scope === 'uniswap') {
-            tools.push({
-                type: 'function',
-                function: {
-                    name: 'uniswap_swap',
-                    description: 'Swap exact input tokens for an output token on Uniswap V3 on ' + localChain.name,
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            tokenIn: { type: 'string', description: 'Address of input token (use "0xWETH" if not specified)' },
-                            tokenOut: { type: 'string', description: 'Address of output token (use "0xUSDC" if not specified)' },
-                            amountIn: { type: 'string', description: 'Amount of input token in human-readable format (e.g. "0.001")' },
-                            repeat: { type: 'string', description: 'Number of times to repeat this operation independently (e.g., "1")' }
-                        },
-                        required: ['amountIn']
-                    }
-                }
-            });
-        } else if (config.scope === 'erc20') {
-            tools.push({
-                type: 'function',
-                function: {
-                    name: 'erc20_transfer',
-                    description: 'Transfer ERC20 tokens to a recipient',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            tokenAddress: { type: 'string', description: 'Address of ERC20 token to transfer. USDC on ' + localChain.name + ' is ' + (localChain.usdcToken || 'not configured') + '.' },
-                            recipient: { type: 'string', description: 'Address of the recipient' },
-                            amount: { type: 'string', description: 'Amount of tokens in human-readable format (e.g., "0.00005" or "1.5")' },
-                            repeat: { type: 'string', description: 'Number of times to repeat this operation independently (e.g., "1")' }
-                        },
-                        required: ['tokenAddress', 'recipient', 'amount']
-                    }
-                }
-            }, {
-                type: 'function',
-                function: {
-                    name: 'aave_supply',
-                    description: 'Supply USDC to the configured Aave Yield Pool. This executes approve + deposit as one batch UserOp.',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            amount: { type: 'string', description: 'Amount of USDC in human-readable format (e.g., "100")' },
-                            repeat: { type: 'string', description: 'Number of times to repeat this operation independently (normally "1")' }
-                        },
-                        required: ['amount']
-                    }
-                }
-            });
-        } else if (config.scope === 'native') {
-            tools.push({
-                type: 'function',
-                function: {
-                    name: 'transfer_eth',
-                    description: 'Transfer native ETH to a recipient address',
-                    parameters: {
-                        type: 'object',
-                        properties: {
-                            recipient_address: { type: 'string', description: 'The recipient wallet address (0x...)' },
-                            amount_eth: { type: 'string', description: 'Amount of ETH to send in human-readable format (e.g., "0.001")' },
-                            repeat: { type: 'string', description: 'Number of times to repeat this operation independently (e.g., "1")' }
-                        },
-                        required: ['recipient_address', 'amount_eth']
-                    }
-                }
-            });
-        }
-
-        // 2. Call Groq
+        // 2. Call the model (bounded by the client timeout set on the Groq client)
         const chatCompletion = await groq.chat.completions.create({
             messages: [
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: message }
             ],
-            model: 'openai/gpt-oss-120b',
-            tools: tools,
+            model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+            tools,
             tool_choice: 'auto'
         });
 
-        const responseMessage = chatCompletion.choices[0].message;
-        
+        const responseMessage = chatCompletion.choices?.[0]?.message;
+        if (!responseMessage) return res.status(502).json({ code: 'MODEL_UNAVAILABLE', error: 'The assistant is unavailable. Please try again.' });
         if (!responseMessage.tool_calls || responseMessage.tool_calls.length === 0) {
             return res.json({ reply: responseMessage.content, ops: [] });
         }
 
-        // 3. Process Tool Call & Validate
+        // 3. Process Tool Call & Validate. Everything the model returned is untrusted input.
         const toolCall = responseMessage.tool_calls[0];
-        if (!isToolAllowed(config.scope, toolCall.function.name)) {
-            return res.status(400).json({
-                code: 'ACTION_NOT_ALLOWED',
-                error: 'This assistant is not authorized for that action.'
-            });
+        if (!isToolAllowed(config.scope, toolCall.function?.name)) {
+            return res.status(400).json({ code: 'ACTION_NOT_ALLOWED', error: 'This assistant is not authorized for that action.' });
         }
-        const args = JSON.parse(toolCall.function.arguments);
-        const repeatCount = Math.min(args.repeat || 1, 5); // Hardcap at 5
-        const operationTags = TOOL_ACTION_TAGS[toolCall.function.name] || [ActionTag.FULL_SYNC];
-        
-        let target = "0x";
-        let innerCallData = "0x";
-        let value = "0";
-        let callData = null;
-        
-        if (toolCall.function.name === 'uniswap_swap') {
-            target = localChain.uniswapRouter || activeChainInfo?.contracts?.uniswapRouter;
-            // Enforce WETH for tokenIn to avoid allowance issues and hallucinated addresses
-            const safeTokenIn = localChain.wethToken || activeChainInfo?.contracts?.wethToken;
-            const safeTokenOut = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
-            
-            let amountInWei;
-            try {
-                amountInWei = ethers.parseEther(args.amountIn.toString());
-            } catch (e) {
-                return res.json({ reply: `Error parsing amount. Please use a valid number format like "0.001".`, ops: [] });
-            }
-            
-            // Simplified ExactInputSingle for demo (using 0.3% fee pool, amountOutMinimum = 0)
-            innerCallData = encodeUniswapSwap(
-                safeTokenIn.toLowerCase(), 
-                safeTokenOut.toLowerCase(), 
-                3000, 
-                smartAccountAddress, 
-                amountInWei, 
-                0n, 
-                0n
-            );
-            value = amountInWei; // Always send ETH for WETH swaps
-            
-            // Off-chain limit check
-            if (amountInWei > BigInt(ethers.parseEther(config.maxAmount))) {
-                return res.json({ reply: `Rejected: Amount ${args.amountIn} exceeds max allowed (${config.maxAmount}).`, ops: [] });
-            }
-
-        } else if (toolCall.function.name === 'erc20_transfer') {
-            // Enforce authorized USDC token to prevent SessionKey target mismatch
-            target = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
-            
-            // The LLM now provides a human-readable amount (e.g. "0.00005"). We convert it to base units using 6 decimals.
-            let amountInWei;
-            try {
-                amountInWei = ethers.parseUnits(args.amount.toString(), 6);
-            } catch (e) {
-                return res.json({ reply: `Error parsing amount. Please use a valid number format like "0.00005".`, ops: [] });
-            }
-            
-            innerCallData = encodeERC20Transfer(args.recipient, amountInWei);
-            
-            // Off-chain limit check
-            if (amountInWei > BigInt(ethers.parseUnits(config.maxAmount, 6))) { // Assuming USDC 6 decimals for demo maxAmount
-                return res.json({ reply: `Rejected: Amount exceeds max allowed (${config.maxAmount}).`, ops: [] });
-            }
-
-        } else if (toolCall.function.name === 'aave_supply') {
-            const usdcToken = localChain.usdcToken || activeChainInfo?.contracts?.usdcToken;
-            const aavePool = localChain.aavePool || activeChainInfo?.contracts?.aavePool;
-            if (!usdcToken || !aavePool) {
-                return res.status(400).json({ error: "Aave pool or USDC token is not configured for this chain." });
-            }
-
-            let amountInWei;
-            try {
-                amountInWei = ethers.parseUnits(args.amount.toString(), 6);
-            } catch (e) {
-                return res.json({ reply: `Error parsing amount. Please use a valid USDC amount like "100".`, ops: [] });
-            }
-
-            if (amountInWei <= 0n) {
-                return res.json({ reply: `Rejected: Amount must be greater than zero.`, ops: [] });
-            }
-
-            if (amountInWei > BigInt(ethers.parseUnits(config.maxAmount, 6))) {
-                return res.json({ reply: `Rejected: Amount ${args.amount} USDC exceeds max allowed (${config.maxAmount} USDC).`, ops: [] });
-            }
-
-            const erc20Iface = new ethers.Interface([
-                "function approve(address spender, uint256 amount) returns (bool)"
-            ]);
-            const aaveIface = new ethers.Interface([
-                "function deposit(uint256 amount)"
-            ]);
-            const approveData = erc20Iface.encodeFunctionData("approve", [aavePool, amountInWei]);
-            const depositData = aaveIface.encodeFunctionData("deposit", [amountInWei]);
-            callData = encodeERC7579Batch(
-                [usdcToken, aavePool],
-                [0n, 0n],
-                [approveData, depositData]
-            );
-
-        } else if (toolCall.function.name === 'transfer_eth') {
-            if (!ethers.isAddress(args.recipient_address)) {
-                return res.json({ reply: `Invalid recipient address: ${args.recipient_address}`, ops: [] });
-            }
-            let amountInWei;
-            try {
-                amountInWei = ethers.parseEther(args.amount_eth.toString());
-            } catch (e) {
-                return res.json({ reply: `Error parsing amount. Please use a valid number like "0.001".`, ops: [] });
-            }
-            // Off-chain limit check against agent's max allowed value
-            if (amountInWei > BigInt(ethers.parseEther(config.maxAmount || '0'))) {
-                return res.json({ reply: `Rejected: Amount ${args.amount_eth} ETH exceeds max allowed (${config.maxAmount} ETH).`, ops: [] });
-            }
-            // Native ETH transfer: target = recipient, value = amount, callData = 0x
-            target = args.recipient_address;
-            innerCallData = '0x';
-            value = amountInWei;
-
-        } else if (toolCall.function.name === 'call_contract') {
-            target = args.target;
-            innerCallData = args.calldata;
-            value = args.value;
-            
-            // Block dangerous selectors off-chain
-            if (isBlockedSelector(innerCallData)) {
-                return res.status(400).json({
-                    code: 'ACTION_BLOCKED',
-                    error: "This action is blocked by the assistant's security policy.",
-                    ops: []
-                });
-            }
-        }
-
-        if (!callData) {
-            callData = encodeERC7579Single(target, value, innerCallData);
-        }
-        
-        // 4. Build, Sign, and Submit Loop
-        const entryPoint = new ethers.Contract(
-            smartSessions.ADDRESSES.ENTRY_POINT_V07,
-            ['function getNonce(address sender, uint192 key) view returns (uint256)'],
-            chainProvider
-        );
-        
-        // Nexus 1.3.3: every agent is a SmartSessions session.
-        const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
-        if (config.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
-            return res.status(500).json({ code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
-        }
-        let baseNonce;
+        let args;
         try {
-            baseNonce = await entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
-        } catch (e) {
-            return res.status(500).json({ code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
+            args = JSON.parse(toolCall.function.arguments || '{}');
+            if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('arguments must be an object');
+        } catch {
+            return res.json({ reply: 'I could not understand that request. Please rephrase it with the amount and recipient.', ops: [] });
         }
+        let repeatCount;
+        let callData;
+        try {
+            repeatCount = parseRepeat(args.repeat);
+            callData = await buildToolCallData(toolCall.function.name, args, {
+                smartAccountAddress, localChain, activeChainInfo, config, provider: chainProvider
+            });
+        } catch (validationError) {
+            return res.json({ reply: `Rejected: ${validationError.message}.`, ops: [] });
+        }
+        const operationTags = TOOL_ACTION_TAGS[toolCall.function.name] || [ActionTag.FULL_SYNC];
 
-        const agentWallet = {
-            address: config.agentAddress,
-            signUserOp: async (userOp) => {
-                const result = await agentStoreRequest('post',
-                    `/agents/internal/${smartAccountAddress}/${config.agentAddress}/sign`,
-                    { chainId: Number(chainId || defaultChainId), userOp });
-                if (!result?.signature) throw new Error('The signing service is unavailable.');
-                return result.signature;
-            }
-        };
-        let opsResults = [];
-
-        // ── Waterfall Gas Routing ────────────────────────────────────────────
-        // Resolve paymaster route ONCE before the loop (nonce-independent).
-        // Route A  → custom token paymaster
-        // Route B  → native ETH fallback (silently)
-        // Route C  → throws, message returned to user
-        let paymasterRoute = null;
-        let gasNote = '';
-        const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
-        const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
-
-        if (paymasterAddress && gasTokenAddress) {
+        // 4. Build, sign and submit. One chat at a time per account, so nonces never collide.
+        return await withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
+            const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
+            const entryPoint = new ethers.Contract(
+                smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                ['function getNonce(address sender, uint192 key) view returns (uint256)'],
+                chainProvider
+            );
+            let baseNonce;
             try {
-                // --- Lightweight gas estimate for routing decision (no paymaster attached) ---
-                const { ethers: _ethers } = require('ethers'); // already imported, just for clarity
-                const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
-                const { maxFeePerGas } = await getDynamicGasFees(chainProvider);
+                baseNonce = await entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
+            } catch (e) {
+                return res.status(500).json({ code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
+            }
 
-                // Build a throwaway op for estimation (no paymaster, dummy sig)
-                const dummyNonce = baseNonce;
-                const dummySig = isSmartSessionAgent
-                    ? getStubSignature({ nonce: dummyNonce }, { permissionId: config.permissionId })
-                    : ethers.hexlify(ethers.concat([
-                        agentWallet.address,
-                        '0xfffffffffffffffffffffffffffffff0000000000000000000000000000000007aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1c'
-                    ]));
-                const dummyOp = {
-                    sender: smartAccountAddress,
-                    nonce: '0x' + dummyNonce.toString(16),
-                    callData,
-                    callGasLimit: '0x0',
-                    verificationGasLimit: '0x0',
-                    preVerificationGas: '0x0',
-                    maxFeePerGas: '0x' + maxFeePerGas.toString(16),
-                    maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
-                    paymaster: '0x',
-                    paymasterVerificationGasLimit: '0x',
-                    paymasterPostOpGasLimit: '0x',
-                    paymasterData: '0x',
-                    signature: dummySig,
-                };
+            const agentWallet = {
+                address: config.agentAddress,
+                signUserOp: async (userOp) => {
+                    const result = await agentStoreRequest('post',
+                        `/agents/internal/${encodeURIComponent(smartAccountAddress)}/${encodeURIComponent(config.agentAddress)}/sign`,
+                        { chainId: requestedChainId, userOp });
+                    if (!result?.signature) throw new Error('The signing service is unavailable.');
+                    return result.signature;
+                }
+            };
+            const opsResults = [];
 
-                let gasEstimate;
+            // ── Waterfall Gas Routing ────────────────────────────────────────────
+            // Route A → custom token paymaster, Route B → native ETH fallback, Route C → throws, message returned to user
+            let paymasterRoute = null;
+            let gasNote = '';
+            const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
+            const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
+
+            if (paymasterAddress && gasTokenAddress) {
                 try {
-                    gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
-                } catch (estErr) {
-                    // If estimation fails, use safe fallback values for routing decision only
-                    console.warn('[PaymasterRouter] Estimation failed for routing, using safe fallbacks:', estErr.message);
-                    gasEstimate = {
-                        callGasLimit: '2000000',
-                        verificationGasLimit: '1000000',
-                        preVerificationGas: '100000',
+                    const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
+                    const { maxFeePerGas } = await getDynamicGasFees(chainProvider);
+                    const dummyOp = {
+                        sender: smartAccountAddress,
+                        nonce: '0x' + baseNonce.toString(16),
+                        callData,
+                        callGasLimit: '0x0',
+                        verificationGasLimit: '0x0',
+                        preVerificationGas: '0x0',
+                        maxFeePerGas: '0x' + maxFeePerGas.toString(16),
+                        maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
+                        paymaster: '0x',
+                        paymasterVerificationGasLimit: '0x',
+                        paymasterPostOpGasLimit: '0x',
+                        paymasterData: '0x',
+                        // Smart Sessions USE stub (every agent is a Smart Sessions agent)
+                        signature: getStubSignature({ nonce: baseNonce }, { permissionId: config.permissionId }),
                     };
+
+                    let gasEstimate;
+                    try {
+                        gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
+                    } catch (estErr) {
+                        console.warn('[PaymasterRouter] Estimation failed for routing, using safe fallbacks:', estErr.message);
+                        gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
+                    }
+
+                    // Token cost uses the cached Chainlink ETH/USD price from the backend; a configured fallback otherwise.
+                    const ethPriceUsd = await getEthPriceUsd(requestedChainId);
+                    const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
+
+                    paymasterRoute = await resolvePaymasterRoute({
+                        provider: chainProvider,
+                        smartAccountAddress,
+                        paymasterAddress,
+                        gasTokenAddress,
+                        tokenEthExchangeRate,
+                        gasEstimate,
+                        maxFeePerGas,
+                        entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                    });
+
+                    gasNote = paymasterRoute.gasNote || '';
+                    console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route}`);
+                } catch (routeErr) {
+                    return reply(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
                 }
-
-                // ── Token cost calculation (Hardcoded to $2500 as requested) ────────
-                let ethPriceUsd = 2500; 
-                
-                // tokenEthExchangeRate: token-wei per ETH-wei  (USDC has 6 decimals)
-                const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
-
-                paymasterRoute = await resolvePaymasterRoute({
-                    provider: chainProvider,
-                    smartAccountAddress,
-                    paymasterAddress,
-                    gasTokenAddress,
-                    tokenEthExchangeRate,
-                    gasEstimate,
-                    maxFeePerGas,
-                    entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                });
-
-                gasNote = paymasterRoute.gasNote || '';
-                console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route} — ${gasNote}`);
-
-            } catch (routeErr) {
-                // Route C: both paths exhausted → surface to user, do NOT proceed
-                return res.status(400).json(toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
+            } else {
+                gasNote = 'Gas paid in native ETH (paymaster not configured).';
             }
-        } else {
-            console.log('[Chat] Paymaster or gas token not configured — skipping paymaster router, using native ETH.');
-            gasNote = '⛽ Gas paid in native ETH (paymaster not configured).';
-        }
-        // ── End Gas Routing ──────────────────────────────────────────────────
 
-        // Fire sequentially but without waiting for block confirmation (using predicted nonces)
-        for (let i = 0; i < repeatCount; i++) {
-            const currentNonce = baseNonce + BigInt(i);
-            
-            try {
-                const opHash = await buildAndSendAgentOp(
-                    agentWallet,
-                    chainProvider,
-                    smartAccountAddress,
-                    callData,
-                    smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                    smartSessions.ADDRESSES.SMART_SESSIONS,
-                    currentNonce,
-                    bundlerUrl,
-                    paymasterRoute,  // Route A → paymaster fields set; Route B/null → 0x
-                    sessionInfo
-                );
-                
-                // Wait for the UserOp to be completely mined before sending the next one
-                const receipt = await waitForUserOp(opHash, 90000, bundlerUrl);
-                
-                const explorerUrl = localChain.explorerUrl;
-                let txUrl = `${explorerUrl}/search?f=0&q=${opHash}`;
-                if (receipt && receipt.receipt && receipt.receipt.transactionHash) {
-                    txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
+            for (let i = 0; i < repeatCount; i++) {
+                const currentNonce = baseNonce + BigInt(i);
+                try {
+                    const opHash = await buildAndSendAgentOp(
+                        agentWallet,
+                        chainProvider,
+                        smartAccountAddress,
+                        callData,
+                        smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                        smartSessions.ADDRESSES.SMART_SESSIONS,
+                        currentNonce,
+                        bundlerUrl,
+                        paymasterRoute,
+                        sessionInfo
+                    );
+                    // Wait for each UserOp to be mined before sending the next one
+                    const receipt = await waitForUserOp(opHash, 90000, bundlerUrl);
+                    const explorerUrl = localChain.explorerUrl;
+                    let txUrl = `${explorerUrl}/search?f=0&q=${opHash}`;
+                    if (receipt?.receipt?.transactionHash) txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
+                    opsResults.push({ iteration: i + 1, opHash, txUrl, tags: operationTags });
+                } catch (err) {
+                    console.error(`[Chat] Operation ${i + 1} failed.`);
+                    // Partial success is still a result the client must not blindly retry.
+                    return reply(opsResults.length > 0 ? 207 : 500, { ...toPublicError(err), opsResults });
                 }
-
-                opsResults.push({
-                    iteration: i + 1,
-                    opHash: opHash,
-                    txUrl: txUrl,
-                    tags: operationTags
-                });
-                
-            } catch (err) {
-                console.error(`[Chat] Operation ${i + 1} failed.`);
-                return res.status(500).json({ ...toPublicError(err), opsResults });
             }
-        }
 
-        const routeTag = paymasterRoute?.route === 'A' ? ' via custom token paymaster' : ' via native ETH';
-        res.json({ 
-            reply: `I have initiated ${repeatCount} operation(s) on your behalf${routeTag}. ${gasNote}`, 
-            ops: opsResults 
+            const routeTag = paymasterRoute?.route === 'A' ? ' via custom token paymaster' : ' via native ETH';
+            return reply(200, {
+                reply: `I have initiated ${repeatCount} operation(s) on your behalf${routeTag}. ${gasNote}`.trim(),
+                ops: opsResults
+            });
         });
-
     } catch (error) {
         console.error('[Chat] Request failed.');
         res.status(500).json(toPublicError(error));
     }
 });
 
-const PORT = process.env.PORT || 3001;
+function buildTools(scope, localChain) {
+    const repeat = { type: 'string', description: 'Number of times to repeat this operation independently (1-5, normally "1")' };
+    if (scope === 'uniswap') {
+        return [{
+            type: 'function',
+            function: {
+                name: 'uniswap_swap',
+                description: 'Swap ETH for USDC on ' + localChain.name,
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        amountIn: { type: 'string', description: 'Amount of ETH to swap in human-readable format (e.g. "0.001")' },
+                        repeat
+                    },
+                    required: ['amountIn']
+                }
+            }
+        }];
+    }
+    if (scope === 'erc20') {
+        return [{
+            type: 'function',
+            function: {
+                name: 'erc20_transfer',
+                description: 'Transfer USDC to a recipient',
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        recipient: { type: 'string', description: 'Address of the recipient' },
+                        amount: { type: 'string', description: 'Amount of USDC in human-readable format (e.g., "1.5")' },
+                        repeat
+                    },
+                    required: ['recipient', 'amount']
+                }
+            }
+        }, {
+            type: 'function',
+            function: {
+                name: 'aave_supply',
+                description: 'Supply USDC to the configured Aave Yield Pool. This executes approve + deposit as one batch UserOp.',
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        amount: { type: 'string', description: 'Amount of USDC in human-readable format (e.g., "100")' },
+                        repeat
+                    },
+                    required: ['amount']
+                }
+            }
+        }];
+    }
+    if (scope === 'native') {
+        return [{
+            type: 'function',
+            function: {
+                name: 'transfer_eth',
+                description: 'Transfer native ETH to a recipient address',
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        recipient_address: { type: 'string', description: 'The recipient wallet address (0x...)' },
+                        amount_eth: { type: 'string', description: 'Amount of ETH to send in human-readable format (e.g., "0.001")' },
+                        repeat
+                    },
+                    required: ['recipient_address', 'amount_eth']
+                }
+            }
+        }];
+    }
+    return [];
+}
 
-app.listen(PORT, '0.0.0.0', () => {
+/**
+ * Turns a validated tool call into ERC-7579 callData. Token and protocol addresses always come from configuration,
+ * never from the model. Throws a user-presentable Error on any invalid input.
+ */
+async function buildToolCallData(name, args, { smartAccountAddress, localChain, activeChainInfo, config, provider }) {
+    const contract = (key) => localChain[key] || activeChainInfo?.contracts?.[key] || '';
+    if (name === 'uniswap_swap') {
+        const router = contract('uniswapRouter');
+        const weth = contract('wethToken');
+        const usdc = contract('usdcToken');
+        if (!router || !weth || !usdc) throw new Error('swaps are not configured on this network');
+        const amountInWei = parsePositiveAmount(args.amountIn, 18, config.maxAmount);
+        const amountOutMin = await quoteMinOut(provider, router, amountInWei);
+        const swap = encodeUniswapSwap(weth.toLowerCase(), usdc.toLowerCase(), 3000, smartAccountAddress, amountInWei, amountOutMin, 0n);
+        return encodeERC7579Single(router, amountInWei, swap);
+    }
+    if (name === 'erc20_transfer') {
+        // The token is always the configured USDC (the session only allows that token anyway).
+        const usdc = contract('usdcToken');
+        if (!usdc) throw new Error('USDC is not configured on this network');
+        const recipient = parseRecipient(args.recipient, smartAccountAddress);
+        const amount = parsePositiveAmount(args.amount, 6, config.maxAmount);
+        return encodeERC7579Single(usdc, 0n, encodeERC20Transfer(recipient, amount));
+    }
+    if (name === 'aave_supply') {
+        const usdc = contract('usdcToken');
+        const pool = contract('aavePool');
+        if (!usdc || !pool) throw new Error('the Aave pool or USDC token is not configured for this network');
+        const amount = parsePositiveAmount(args.amount, 6, config.maxAmount);
+        const approveData = new ethers.Interface(['function approve(address spender, uint256 amount) returns (bool)'])
+            .encodeFunctionData('approve', [pool, amount]);
+        const depositData = new ethers.Interface(['function deposit(uint256 amount)']).encodeFunctionData('deposit', [amount]);
+        return encodeERC7579Batch([usdc, pool], [0n, 0n], [approveData, depositData]);
+    }
+    if (name === 'transfer_eth') {
+        const recipient = parseRecipient(args.recipient_address, smartAccountAddress);
+        const amount = parsePositiveAmount(args.amount_eth, 18, config.maxAmount);
+        return encodeERC7579Single(recipient, amount, '0x');
+    }
+    throw new Error('that action is not supported');
+}
+
+/**
+ * Expected swap output from the router's own price feed (the project's router prices ETH->USDC with Chainlink),
+ * minus SWAP_SLIPPAGE_BPS. Swapping with amountOutMin = 0 would accept any price (sandwich/MEV loss).
+ */
+async function quoteMinOut(provider, routerAddress, amountInWei) {
+    try {
+        const router = new ethers.Contract(routerAddress, ['function priceFeed() view returns (address)'], provider);
+        const feedAddress = await router.priceFeed();
+        const feed = new ethers.Contract(feedAddress, [
+            'function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)',
+            'function decimals() view returns (uint8)'
+        ], provider);
+        const [[, price, , updatedAt], decimals] = await Promise.all([feed.latestRoundData(), feed.decimals()]);
+        const maxAge = Number(process.env.PRICE_FEED_MAX_AGE_SECONDS || 3 * 60 * 60);
+        if (price <= 0n || Math.floor(Date.now() / 1000) - Number(updatedAt) > maxAge) throw new Error('stale price');
+        // USDC (6 decimals) out = wei * price / 10^(18 + feedDecimals - 6)
+        const expected = (amountInWei * price) / (10n ** (18n + BigInt(decimals) - 6n));
+        return minOutAfterSlippage(expected, Number(process.env.SWAP_SLIPPAGE_BPS || 100));
+    } catch {
+        throw new Error('a current swap price is not available, so the swap was not sent');
+    }
+}
+
+const backendChainCache = new Map();
+/** Backend chain config, cached for a minute (it used to be fetched, without a timeout, on every chat). */
+async function getBackendChainInfo(chainId) {
+    if (!agentStoreApiUrl) return null;
+    const cached = backendChainCache.get(chainId);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    try {
+        const configRes = await axios.get(`${agentStoreApiUrl}/config`, { timeout: 5000, maxRedirects: 0 });
+        const value = configRes.data?.chains?.find((c) => c.chainId === Number(chainId)) || null;
+        backendChainCache.set(chainId, { value, expiresAt: Date.now() + 60_000 });
+        return value;
+    } catch (e) {
+        console.warn("Failed to fetch chain config, using this service's own chain settings");
+        return cached?.value || null;
+    }
+}
+
+/** ETH/USD for paymaster routing: backend's cached Chainlink price, else ETH_PRICE_USD_FALLBACK. */
+async function getEthPriceUsd(chainId) {
+    try {
+        const market = await agentStoreRequest('get', `/market/${Number(chainId)}`);
+        const price = Number(market?.ethPriceUsd);
+        if (Number.isFinite(price) && price > 0) return price;
+    } catch { /* fall through */ }
+    const fallback = Number(process.env.ETH_PRICE_USD_FALLBACK || 2500);
+    return Number.isFinite(fallback) && fallback > 0 ? fallback : 2500;
+}
+
+function createUserRateLimiter(perMinute) {
+    const limit = Number.isFinite(perMinute) && perMinute > 0 ? perMinute : 20;
+    const hits = new Map();
+    setInterval(() => {
+        const now = Date.now();
+        for (const [key, value] of hits) if (value.resetAt <= now) hits.delete(key);
+    }, 60_000).unref();
+    return (key) => {
+        const now = Date.now();
+        const entry = hits.get(key);
+        const bucket = entry && entry.resetAt > now ? entry : { count: 0, resetAt: now + 60_000 };
+        bucket.count += 1;
+        hits.set(key, bucket);
+        return bucket.count <= limit;
+    };
+}
+
+const PORT = process.env.PORT || 3002;
+
+const server = app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
     console.log(`Chatbot backend listening on port ${PORT}`);
 });
+
+// Finish in-flight requests on shutdown instead of cutting transactions off mid-flight.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, () => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 100_000).unref();
+    });
+}
 
 module.exports = app;

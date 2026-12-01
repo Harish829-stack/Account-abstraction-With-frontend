@@ -44,8 +44,10 @@ import "@chainlink/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.so
  *
  * ── paymasterAndData layout ──────────────────────────────────────────────────
  *
- *  [0  : 20]  paymaster address   (added by SDK)
- *  [20 : 40]  token address       (Any supported ERC20)
+ *  [0  : 20]  paymaster address
+ *  [20 : 36]  paymasterVerificationGasLimit (EntryPoint v0.7 packing)
+ *  [36 : 52]  paymasterPostOpGasLimit
+ *  [52 : 72]  token address       (any supported ERC20) = paymasterData
  */
 contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -96,6 +98,14 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
     mapping(address => TokenConfig) public tokenConfigs;
     address[] public supportedTokens;
 
+    /// @notice How long the last good on-chain prices may stand in when a feed is stale during postOp.
+    uint256 public constant FALLBACK_PRICE_AGE = 1 days;
+    /// @dev Last prices postOp read successfully (feed decimals). Used only if a feed is stale or broken later.
+    uint256 public lastNativeUsdPrice;
+    uint256 public lastNativeUsdPriceAt;
+    mapping(address => uint256) public lastTokenUsdPrice;
+    mapping(address => uint256) public lastTokenUsdPriceAt;
+
     // ── Events ─────────────────────────────────────────────────────────────────
 
     event TokenAdded(address indexed token, uint8 decimals, address feed);
@@ -113,6 +123,8 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
         uint256 amount
     );
     event Deposited(uint256 amount);
+    /// @notice postOp could not read a fresh price: it used the cached price (usedCache) or kept the pre-charge.
+    event PriceFallback(address indexed user, address indexed token, bool usedCache, uint256 charged);
 
     // ── Constructor ────────────────────────────────────────────────────────────
 
@@ -276,11 +288,55 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
             return;
         }
 
-        uint256 actualTokenCost = _nativeToTokenRealTime(actualGasCost, token);
+        // postOp must not revert on a price problem: under EntryPoint v0.7 a reverting postOp reverts the user's
+        // call while the validation-time pre-charge (priced at the worst case) is kept, so the user would pay the
+        // maximum and get nothing. Fall back to the last good prices, or keep the pre-charge as the fee.
+        (bool ok, uint256 nativePrice, uint256 tokenPrice) = _tryLivePrices(token);
+        uint256 actualTokenCost;
+        if (ok) {
+            lastNativeUsdPrice = nativePrice;
+            lastNativeUsdPriceAt = block.timestamp;
+            lastTokenUsdPrice[token] = tokenPrice;
+            lastTokenUsdPriceAt[token] = block.timestamp;
+            actualTokenCost = _priced(actualGasCost, token, nativePrice, tokenPrice);
+        } else if (
+            lastNativeUsdPrice > 0 && lastTokenUsdPrice[token] > 0 &&
+            block.timestamp - lastNativeUsdPriceAt <= FALLBACK_PRICE_AGE &&
+            block.timestamp - lastTokenUsdPriceAt[token] <= FALLBACK_PRICE_AGE
+        ) {
+            actualTokenCost = _priced(actualGasCost, token, lastNativeUsdPrice, lastTokenUsdPrice[token]);
+            emit PriceFallback(user, token, true, actualTokenCost < preCharge ? actualTokenCost : preCharge);
+        } else {
+            actualTokenCost = preCharge;
+            emit PriceFallback(user, token, false, preCharge);
+        }
 
         if (preCharge > actualTokenCost) {
             IERC20(token).safeTransfer(user, preCharge - actualTokenCost);
         }
+    }
+
+    /// @dev Reads both feeds without reverting. ok = false if either call fails or the answer is invalid or stale.
+    function _tryLivePrices(address token) internal view returns (bool ok, uint256 nativePrice, uint256 tokenPrice) {
+        TokenConfig storage cfg = tokenConfigs[token];
+        try nativeUsdFeed.latestRoundData() returns (uint80 r1, int256 p1, uint256, uint256 u1, uint80 a1) {
+            if (p1 <= 0 || a1 < r1 || u1 > block.timestamp || block.timestamp - u1 > MAX_PRICE_AGE) return (false, 0, 0);
+            nativePrice = uint256(p1);
+        } catch {
+            return (false, 0, 0);
+        }
+        try cfg.tokenUsdFeed.latestRoundData() returns (uint80 r2, int256 p2, uint256, uint256 u2, uint80 a2) {
+            if (p2 <= 0 || a2 < r2 || u2 > block.timestamp || block.timestamp - u2 > MAX_PRICE_AGE) return (false, 0, 0);
+            tokenPrice = uint256(p2);
+        } catch {
+            return (false, 0, 0);
+        }
+        return (true, nativePrice, tokenPrice);
+    }
+
+    function _priced(uint256 nativeWei, address token, uint256 nativePrice, uint256 tokenPrice) internal view returns (uint256) {
+        TokenConfig storage cfg = tokenConfigs[token];
+        return _calculateTokenAmount(nativeWei, cfg.decimals, nativePrice, NATIVE_USD_FEED_DECIMALS, tokenPrice, cfg.feedDecimals);
     }
 
     // ── Internal price math ────────────────────────────────────────────────────

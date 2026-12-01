@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { ACCOUNT_ORDER, accountWhere } from "../common/account-lookup";
 
 @Injectable()
 export class DashboardRepository {
@@ -17,9 +18,7 @@ export class DashboardRepository {
   }
 
   findSmartAccount(address: string, chainId: number) {
-    return this.prisma.smartAccount.findUnique({
-      where: { chainId_address: { chainId, address } }
-    });
+    return this.prisma.smartAccount.findFirst({ where: accountWhere(address, chainId), orderBy: ACCOUNT_ORDER });
   }
 
   countUserOps(smartAccountId: number) {

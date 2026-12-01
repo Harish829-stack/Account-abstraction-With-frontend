@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import type { SmartAccount, UserOperation } from "@prisma/client";
-import { UserOpsRepository } from "./user-ops.repository";
+import { UserOpsRepository, mergeStatus } from "./user-ops.repository";
 import type {
   UpdateUserOperationStatusInput,
   UpsertUserOperationInput,
@@ -40,8 +40,14 @@ export class UserOpsService {
   }
 
   async updateStatus(input: UpdateUserOperationStatusInput): Promise<UserOperationResponse> {
+    const existing = await this.userOpsRepository.findUserOperation(input.hash);
+    if (!existing) throw new NotFoundException("UserOperation not found");
+    const status = mergeStatus(existing.status, input.status);
+    // Settled operations are final; report them as they are instead of letting an app rewrite them.
+    if (status === existing.status && (status === "confirmed" || status === "reverted")) return this.serializeUserOperation(existing);
     const op = await this.userOpsRepository.updateUserOperationStatus({
       ...input,
+      status,
       confirmedAt: input.confirmedAt || (input.status === "confirmed" || input.status === "reverted" ? new Date() : undefined),
       droppedAt: input.droppedAt || (input.status === "dropped" ? new Date() : undefined)
     });

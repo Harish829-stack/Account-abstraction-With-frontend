@@ -61,13 +61,66 @@ export function assertAgentExecution(
       }
     }
     if (scope === "uniswap" && calls.length === 1 && same(calls[0].target, contracts.uniswapRouter)) {
-      const [, path, recipient, deadline] = SWAP.decodeFunctionData("swapExactETHForTokens", calls[0].data);
-      if (calls[0].value > 0n && calls[0].value <= parseEther(maxAmount) && same(recipient, account)
+      const [amountOutMin, path, recipient, deadline] = SWAP.decodeFunctionData("swapExactETHForTokens", calls[0].data);
+      // amountOutMin = 0 accepts any price (sandwich / MEV loss): a swap must carry a real minimum output.
+      if (amountOutMin > 0n && calls[0].value > 0n && calls[0].value <= parseEther(maxAmount) && same(recipient, account)
         && path.length === 2 && same(path[0], contracts.wethToken) && same(path[1], contracts.usdcToken)
         && deadline > BigInt(Math.floor(Date.now() / 1000))) return;
     }
   } catch { /* Malformed calldata is rejected using the same public policy error. */ }
   throw new ForbiddenException("Signing request is outside the agent's permitted actions");
+}
+
+const u128 = (hex: string, half: 0 | 1) => BigInt(`0x${hex.slice(2 + half * 32, 34 + half * 32) || "0"}`);
+const MAX_GAS_LIMIT = 10_000_000n;
+
+function envBigInt(names: string[], fallback: bigint): bigint {
+  for (const name of names) {
+    const raw = process.env[name];
+    if (!raw) continue;
+    try {
+      const value = BigInt(raw);
+      if (value >= 0n) return value;
+    } catch { /* ignore malformed values */ }
+  }
+  return fallback;
+}
+
+/**
+ * The agent pays gas from the user's account (or through a paymaster). Without bounds a compromised caller could
+ * have the agent sign an operation with an absurd fee and drain the account's ETH to the bundler, or route it through
+ * an arbitrary paymaster. Every gas field is therefore capped, and only known paymasters are accepted.
+ */
+export function assertAgentGas(input: Record<string, unknown>, chainId: number, chainPaymaster?: string): void {
+  const gasLimits = String(input.accountGasLimits);
+  const fees = String(input.gasFees);
+  const verificationGas = u128(gasLimits, 0);
+  const callGas = u128(gasLimits, 1);
+  const maxPriorityFee = u128(fees, 0);
+  const maxFee = u128(fees, 1);
+  const preVerificationGas = BigInt(String(input.preVerificationGas));
+  const paymasterAndData = String(input.paymasterAndData).toLowerCase();
+  let pmVerification = 0n;
+  let pmPostOp = 0n;
+  if (paymasterAndData !== "0x") {
+    if (paymasterAndData.length < 2 + 52 * 2) throw new BadRequestException("Invalid paymasterAndData");
+    const paymaster = `0x${paymasterAndData.slice(2, 42)}`;
+    const allowed = new Set([chainPaymaster, ...(process.env[`CHAIN_${chainId}_AGENT_ALLOWED_PAYMASTERS`] ?? process.env.AGENT_ALLOWED_PAYMASTERS ?? "").split(","),
+      ...(process.env[`CHAIN_${chainId}_PAYMASTER_ALLOWED_ADDRESSES`] ?? process.env.PAYMASTER_ALLOWED_ADDRESSES ?? "").split(",")]
+      .filter((value): value is string => Boolean(value && /^0x[0-9a-fA-F]{40}$/.test(value.trim()))).map((value) => value.trim().toLowerCase()));
+    if (!allowed.has(paymaster)) throw new ForbiddenException("Agent operations may only use an approved paymaster");
+    pmVerification = BigInt(`0x${paymasterAndData.slice(42, 74)}`);
+    pmPostOp = BigInt(`0x${paymasterAndData.slice(74, 106)}`);
+  }
+  if ([verificationGas, callGas, preVerificationGas, pmVerification, pmPostOp].some((gas) => gas > MAX_GAS_LIMIT)) {
+    throw new ForbiddenException("Agent operation gas limit is too high");
+  }
+  if (maxPriorityFee > maxFee) throw new BadRequestException("maxPriorityFeePerGas exceeds maxFeePerGas");
+  const maxFeeCap = envBigInt([`CHAIN_${chainId}_AGENT_MAX_FEE_PER_GAS_WEI`, "AGENT_MAX_FEE_PER_GAS_WEI"], 500_000_000_000n);
+  if (maxFee > maxFeeCap) throw new ForbiddenException("Agent operation fee per gas is above the allowed maximum");
+  const costCap = envBigInt([`CHAIN_${chainId}_AGENT_MAX_GAS_COST_WEI`, "AGENT_MAX_GAS_COST_WEI"], 50_000_000_000_000_000n);
+  const cost = (verificationGas + callGas + preVerificationGas + pmVerification + pmPostOp) * maxFee;
+  if (cost > costCap) throw new ForbiddenException("Agent operation worst-case gas cost is above the allowed maximum");
 }
 
 @Injectable()
@@ -113,6 +166,7 @@ export class AgentSigningService {
       throw new BadRequestException("Invalid agent nonce or gas packing");
     }
     const contracts = Object.fromEntries(chain.contracts.map((contract) => [contract.key, contract.address]));
+    assertAgentGas(input, chainId, contracts.paymaster);
     assertAgentExecution(String(input.callData), accountAddress, agent.scope, agent.maxAmount || "0", contracts);
     // Mirror of the on-chain allowlist: fail here with a clear reason instead of an AA23 revert.
     const problems = ss.checkCallsAgainstSession(session.session,

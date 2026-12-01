@@ -1,6 +1,6 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
-import { UserOpsRepository } from "../src/user-ops/user-ops.repository";
+import { UserOpsRepository, mergeStatus } from "../src/user-ops/user-ops.repository";
 import { UserOpsService } from "../src/user-ops/user-ops.service";
 
 const ACCOUNT = {
@@ -54,7 +54,12 @@ describe("UserOpsService", () => {
         createdAt: new Date("2026-01-01T00:00:00.000Z"),
         updatedAt: new Date("2026-01-01T00:00:00.000Z")
       }),
-      listUserOperations: jest.fn()
+      listUserOperations: jest.fn(),
+      findUserOperation: jest.fn().mockResolvedValue({
+        id: 1, hash: "0x" + "1".repeat(64), smartAccountId: ACCOUNT.id, smartAccount: ACCOUNT, chainId: 11155111,
+        label: "Send UserOperation", status: "pending", txHash: null, confirmedBlock: null, confirmedAt: null, droppedAt: null,
+        calldata: "0x", receipt: null, createdAt: new Date("2026-01-01T00:00:00.000Z"), updatedAt: new Date("2026-01-01T00:00:00.000Z")
+      })
     };
 
     return Test.createTestingModule({
@@ -135,5 +140,27 @@ describe("UserOpsService", () => {
       confirmedBlock: 123,
       confirmedAt: "2026-01-01T00:00:00.000Z"
     }));
+  });
+
+  it("never lets an app move a settled operation back to pending", async () => {
+    const { service, repository } = await setup();
+    repository.findUserOperation.mockResolvedValue({
+      id: 1, hash: "0x" + "1".repeat(64), smartAccountId: ACCOUNT.id, smartAccount: ACCOUNT, chainId: 11155111,
+      label: "x", status: "confirmed", txHash: "0x" + "2".repeat(64), confirmedBlock: 5, confirmedAt: new Date("2026-01-01T00:00:00.000Z"),
+      droppedAt: null, calldata: "0x", receipt: null, createdAt: new Date("2026-01-01T00:00:00.000Z"), updatedAt: new Date("2026-01-01T00:00:00.000Z")
+    });
+    await expect(service.updateStatus({ hash: "0x" + "1".repeat(64), status: "pending" })).resolves.toEqual(expect.objectContaining({ status: "confirmed" }));
+    expect(repository.updateUserOperationStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("mergeStatus", () => {
+  it("moves only forward", () => {
+    expect(mergeStatus(undefined, "pending")).toBe("pending");
+    expect(mergeStatus("pending", "confirmed")).toBe("confirmed");
+    expect(mergeStatus("confirmed", "pending")).toBe("confirmed");
+    expect(mergeStatus("reverted", "dropped")).toBe("reverted");
+    expect(mergeStatus("dropped", "pending")).toBe("pending");
+    expect(mergeStatus("dropped", "confirmed")).toBe("confirmed");
   });
 });

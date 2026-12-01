@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import type { UpsertSmartAccountInput } from "./accounts.types";
 import type { LedgerPatch, MarketDataPatch } from "../common/chain-reader";
+import { ACCOUNT_ORDER, accountWhere, addressEquals } from "../common/account-lookup";
 
 @Injectable()
 export class AccountsRepository {
@@ -11,27 +12,24 @@ export class AccountsRepository {
     return this.prisma.chain.findUnique({ where: { chainId } });
   }
 
-  upsertSmartAccount(input: UpsertSmartAccountInput) {
-    return this.prisma.smartAccount.upsert({
-      where: { chainId_address: { chainId: input.chainId, address: input.address } },
-      update: {
-        ownerEoa: input.ownerEoa,
-        salt: input.salt,
-        deployedAt: input.deployedAt
-      },
-      create: input
-    });
+  async upsertSmartAccount(input: UpsertSmartAccountInput) {
+    const existing = await this.prisma.smartAccount.findFirst({ where: accountWhere(input.address, input.chainId), orderBy: ACCOUNT_ORDER });
+    if (existing) {
+      return this.prisma.smartAccount.update({
+        where: { id: existing.id },
+        data: { ownerEoa: input.ownerEoa, salt: input.salt, deployedAt: input.deployedAt }
+      });
+    }
+    return this.prisma.smartAccount.create({ data: input });
   }
 
   findSmartAccount(address: string, chainId: number) {
-    return this.prisma.smartAccount.findUnique({
-      where: { chainId_address: { chainId, address } }
-    });
+    return this.prisma.smartAccount.findFirst({ where: accountWhere(address, chainId), orderBy: ACCOUNT_ORDER });
   }
 
   listSmartAccounts(address: string) {
     return this.prisma.smartAccount.findMany({
-      where: { address },
+      where: { address: addressEquals(address) },
       orderBy: [{ chainId: "asc" }]
     });
   }
@@ -40,7 +38,7 @@ export class AccountsRepository {
     return this.prisma.userOperation.findMany({
       where: {
         chainId,
-        smartAccount: { address }
+        smartAccount: { address: addressEquals(address) }
       },
       orderBy: [{ createdAt: "desc" }],
       take
@@ -92,8 +90,9 @@ export class AccountsRepository {
   }
 
   getLedger(address: string, chainId: number) {
-    return this.prisma.smartAccount.findUnique({
-      where: { chainId_address: { chainId, address } },
+    return this.prisma.smartAccount.findFirst({
+      where: accountWhere(address, chainId),
+      orderBy: ACCOUNT_ORDER,
       select: {
         isDeployed: true,
         hasSessionKeyModule: true,

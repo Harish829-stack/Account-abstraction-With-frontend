@@ -84,6 +84,19 @@ export class ConfigService {
     }
   }
 
+  /**
+   * GET /config is public, and the bundler URL usually carries a provider API key. With CONFIG_BUNDLER_VIA_PROXY=true
+   * (and PUBLIC_API_URL set) clients get the backend proxy URLs instead and the key never leaves the server.
+   * Clients must then send their wallet session token (Authorization: Bearer ...) with bundler/paymaster calls.
+   */
+  private providerUrls(chain: ChainRecord): { bundlerUrl: string; paymasterServiceUrl?: string } {
+    const publicApi = (process.env.PUBLIC_API_URL || "").replace(/\/+$/, "");
+    if (process.env.CONFIG_BUNDLER_VIA_PROXY === "true" && /^https?:\/\//.test(publicApi)) {
+      return { bundlerUrl: `${publicApi}/bundler/${chain.chainId}`, paymasterServiceUrl: `${publicApi}/paymaster/${chain.chainId}` };
+    }
+    return { bundlerUrl: chain.bundlerUrl };
+  }
+
   private serializeChain(chain: ChainRecord): SerializedChainConfig {
     return {
       chainId: chain.chainId,
@@ -92,7 +105,7 @@ export class ConfigService {
       isActive: chain.isActive,
       viewOnly: chain.viewOnly,
       rpcUrl: chain.rpcUrl,
-      bundlerUrl: chain.bundlerUrl,
+      ...this.providerUrls(chain),
       explorerUrl: chain.explorerUrl,
       explorerApiUrl: chain.explorerApiUrl || undefined,
       explorerApiChainId: chain.explorerApiChainId || undefined,

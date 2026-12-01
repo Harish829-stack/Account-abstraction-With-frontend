@@ -17,6 +17,8 @@ export interface SerializedChainConfig {
   viewOnly: boolean;
   rpcUrl: string;
   bundlerUrl: string;
+  /** ERC-7677 paymaster service URL (the backend proxy), when CONFIG_BUNDLER_VIA_PROXY is on. */
+  paymasterServiceUrl?: string;
   explorerUrl: string;
   explorerApiUrl?: string;
   explorerApiChainId?: number;

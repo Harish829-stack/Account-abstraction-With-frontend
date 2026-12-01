@@ -27,8 +27,8 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthRequest>();
     const path = req.path.replace(/\/+$/, "").toLowerCase();
-    if ((req.method === "GET" && ["/config", "/health"].includes(path))
-      || (req.method === "POST" && ["/auth/challenge", "/auth/verify"].includes(path))) return true;
+    if ((req.method === "GET" && ["/config", "/health", "/health/ready"].includes(path))
+      || (req.method === "POST" && ["/auth/challenge", "/auth/verify", "/webhooks/alchemy"].includes(path))) return true;
 
     const session = await this.auth.authenticate(req.headers.authorization);
     req.auth = session;

@@ -15,7 +15,32 @@ export class SyncService {
     private readonly chainReader: ChainReaderService
   ) {}
 
-  async syncAccount(
+  /** In-flight and recently finished syncs, keyed by account+chain+tag. */
+  private readonly inflight = new Map<string, Promise<void>>();
+  private readonly finishedAt = new Map<string, number>();
+  private readonly cooldownMs = Number(process.env.ACCOUNT_SYNC_COOLDOWN_MS) >= 0 && process.env.ACCOUNT_SYNC_COOLDOWN_MS !== undefined
+    ? Number(process.env.ACCOUNT_SYNC_COOLDOWN_MS) : 3_000;
+
+  /**
+   * Each sync costs several RPC reads, and the endpoints are public to every signed-in user (fire-and-forget).
+   * Identical concurrent requests share one run, and a repeat within the cooldown is skipped, so a client loop
+   * cannot turn into an RPC flood. A sync for a specific transaction (txHash) is never skipped by the cooldown.
+   */
+  async syncAccount(address: string, chainId: number, actionTag: LedgerSyncTag, txHash?: string): Promise<void> {
+    const key = `${chainId}|${address.toLowerCase()}|${actionTag}`;
+    const running = this.inflight.get(key);
+    if (running) return running;
+    if (!txHash && Date.now() - (this.finishedAt.get(key) ?? 0) < this.cooldownMs) return;
+    const job = this.runSync(address, chainId, actionTag, txHash).finally(() => {
+      this.inflight.delete(key);
+      if (this.finishedAt.size > 20_000) this.finishedAt.clear();
+      this.finishedAt.set(key, Date.now());
+    });
+    this.inflight.set(key, job);
+    return job;
+  }
+
+  private async runSync(
     address: string,
     chainId: number,
     actionTag: LedgerSyncTag,

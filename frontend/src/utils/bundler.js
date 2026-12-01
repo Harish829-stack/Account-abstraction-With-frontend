@@ -1,4 +1,14 @@
 import axios from "axios";
+import authenticatedAxios from "./auth";
+
+/**
+ * When GET /config hands out the backend bundler proxy (CONFIG_BUNDLER_VIA_PROXY=true), calls must carry the wallet
+ * session token; a provider URL is called directly as before.
+ */
+function bundlerClient(rpcUrl) {
+  const api = (import.meta.env.VITE_CONFIG_API_URL || "").replace(/\/$/, "");
+  return api && rpcUrl.startsWith(`${api}/bundler/`) ? authenticatedAxios : axios;
+}
 import { getBundlerUrl, getChainConfig, SHARED_CONTRACTS } from "../config/chains";
 import { getStubSignature } from "./stubSignature";
 
@@ -95,7 +105,7 @@ export async function estimateUserOperationGas(userOp, chainId, opts = {}) {
         method: "eth_estimateUserOperationGas",
         params: [opToEstimate, entryPoint]
       };
-    const res = await axios.post(
+    const res = await bundlerClient(rpcUrl).post(
       rpcUrl,
       payload,
       {
@@ -138,7 +148,7 @@ export async function sendUserOperation(userOp, chainId) {
       delete opToSend.paymasterData;
     }
 
-    const res = await axios.post(
+    const res = await bundlerClient(rpcUrl).post(
       rpcUrl,
       {
         jsonrpc: "2.0",
@@ -173,7 +183,7 @@ export async function getUserOpReceipt(userOpHash, chainId) {
   if (!rpcUrl) return null;
 
   try {
-    const res = await axios.post(
+    const res = await bundlerClient(rpcUrl).post(
       rpcUrl,
       {
         jsonrpc: "2.0",

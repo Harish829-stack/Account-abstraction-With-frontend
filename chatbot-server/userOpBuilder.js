@@ -163,7 +163,7 @@ async function estimateUserOperationGas(userOp, bundlerUrl, opts = {}) {
         params: [opToEstimate, entryPoint]
       };
     
-    const res = await axios.post(rpcUrl, payload, { headers: { "Content-Type": "application/json" } });
+    const res = await axios.post(rpcUrl, payload, { headers: { "Content-Type": "application/json" }, timeout: 20000, maxRedirects: 0 });
     const data = res.data;
     
     if (data.error) {
@@ -207,7 +207,7 @@ async function sendUserOperation(userOp, bundlerUrl) {
         method: "eth_sendUserOperation",
         params: [opToSend, entryPoint]
       },
-      { headers: { "Content-Type": "application/json" } }
+      { headers: { "Content-Type": "application/json" }, timeout: 30000, maxRedirects: 0 }
     );
 
     const data = res.data;
@@ -237,7 +237,7 @@ async function waitForUserOp(opHash, timeoutMs = 90000, bundlerUrl = null) {
           method: "eth_getUserOperationReceipt",
           params: [opHash]
         },
-        { headers: { "Content-Type": "application/json" } }
+        { headers: { "Content-Type": "application/json" }, timeout: 10000, maxRedirects: 0 }
       );
       
       if (res.data && res.data.result) {

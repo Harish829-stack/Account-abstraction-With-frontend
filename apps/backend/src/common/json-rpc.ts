@@ -1,31 +1,22 @@
+import { getRpcGateway } from "./rpc";
+
 export interface JsonRpcResponse<T> {
   result?: T;
   error?: { message?: string };
 }
 
+/**
+ * Single entry point for JSON-RPC. Goes through the shared gateway, which adds failover to fallback
+ * endpoints, a per-provider request budget, circuit breaking and safe caching. `url` is the chain's
+ * primary endpoint and also identifies its pool; unknown URLs get a single-endpoint pool.
+ */
 export async function jsonRpcCall<T>(
   url: string,
   method: string,
   params: unknown[],
   timeoutMs = 12_000
 ): Promise<T | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params }),
-      signal: controller.signal
-    });
-    if (!response.ok) throw new Error(`${method} HTTP ${response.status}`);
-    const payload = (await response.json()) as JsonRpcResponse<T>;
-    if (payload.error) throw new Error(payload.error.message || `${method} RPC error`);
-    return payload.result ?? null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  return getRpcGateway().call<T>(url, method, params, { timeoutMs });
 }
 
 export function toRpcQuantity(value: number): string {

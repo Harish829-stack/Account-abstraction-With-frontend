@@ -1,7 +1,7 @@
 import { ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { Interface, toBeHex } from "ethers";
 import * as ss from "@aa/smart-sessions";
-import { AgentSigningService } from "../src/agents/agent-signing.service";
+import { AgentSigningService, assertAgentGas } from "../src/agents/agent-signing.service";
 import { AgentKeysService } from "../src/agents/agent-keys.service";
 import { AgentsRepository } from "../src/agents/agents.repository";
 import { AuthRepository } from "../src/auth/auth.repository";
@@ -83,5 +83,29 @@ describe("backend-only agent signing (Nexus 1.3.3, SmartSessions only)", () => {
     rpc.mockResolvedValueOnce(smart.encodeFunctionResult("isPermissionEnabled", [true]))
       .mockResolvedValueOnce(smart.encodeFunctionResult("getUserOpHash", [`0x${"ab".repeat(32)}`]));
     await expect(service.sign(ACCOUNT, agent.keyAddress, 421614, op)).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  describe("gas and paymaster bounds", () => {
+    const gas = (verification: bigint, call: bigint) => `0x${verification.toString(16).padStart(32, "0")}${call.toString(16).padStart(32, "0")}`;
+    it("refuses absurd fees, oversized gas limits and a worst-case cost above the cap, before any chain call", async () => {
+      op.accountGasLimits = gas(200_000n, 200_000n);
+      op.gasFees = gas(1n, 10_000_000_000_000n); // 10,000 gwei
+      await expect(service.sign(ACCOUNT, agent.keyAddress, 421614, op)).rejects.toThrow(/fee per gas/);
+      op.gasFees = gas(1n, 1_000_000_000n);
+      op.accountGasLimits = gas(20_000_000n, 1n);
+      await expect(service.sign(ACCOUNT, agent.keyAddress, 421614, op)).rejects.toThrow(/gas limit is too high/);
+      op.accountGasLimits = gas(9_000_000n, 9_000_000n);
+      op.gasFees = gas(1n, 400_000_000_000n);
+      await expect(service.sign(ACCOUNT, agent.keyAddress, 421614, op)).rejects.toThrow(/worst-case gas cost/);
+      expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it("refuses unknown paymasters, accepts the chain's own paymaster", () => {
+      const pm = "0x00000000000000000000000000000000000000Fe";
+      const pmData = `${pm}${"0".repeat(31)}1${"0".repeat(31)}1`;
+      expect(() => assertAgentGas({ ...op, paymasterAndData: pmData }, 421614)).toThrow(/approved paymaster/);
+      expect(() => assertAgentGas({ ...op, paymasterAndData: pmData }, 421614, pm)).not.toThrow();
+      expect(() => assertAgentGas({ ...op, paymasterAndData: "0x1234" }, 421614, pm)).toThrow(/Invalid paymasterAndData/);
+    });
   });
 });

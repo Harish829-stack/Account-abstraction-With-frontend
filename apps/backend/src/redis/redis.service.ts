@@ -108,6 +108,33 @@ export class RedisService implements OnModuleDestroy {
     if (count > limit) throw new HttpException("Too many sign-in requests", HttpStatus.TOO_MANY_REQUESTS);
   }
 
+  /**
+   * Distributed lease: SET key token NX PX ttl. Returns "acquired", "held" (someone else has it) or "unavailable"
+   * (Redis not configured or unreachable) so callers decide whether to fail open or closed.
+   */
+  async tryLease(key: string, token: string, ttlMs: number): Promise<"acquired" | "held" | "unavailable"> {
+    if (!this.client) return "unavailable";
+    try {
+      await this.connect();
+      const result = await this.client.set(key, token, "PX", ttlMs, "NX");
+      return result === "OK" ? "acquired" : "held";
+    } catch (error) {
+      this.logger.warn(`Redis lease failed for ${key}: ${(error as Error).message}`);
+      return "unavailable";
+    }
+  }
+
+  /** Releases a lease only if we still own it (compare-and-delete), so an expired lease taken over is not stolen back. */
+  async releaseLease(key: string, token: string): Promise<void> {
+    if (!this.client) return;
+    try {
+      await this.connect();
+      await this.client.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end", 1, key, token);
+    } catch (error) {
+      this.logger.warn(`Redis lease release failed for ${key}: ${(error as Error).message}`);
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     if (this.client) {
       this.client.disconnect();

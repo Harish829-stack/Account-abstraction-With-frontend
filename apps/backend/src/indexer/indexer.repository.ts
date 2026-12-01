@@ -16,6 +16,10 @@ export class IndexerRepository {
     });
   }
 
+  findChain(chainId: number) {
+    return this.prisma.chain.findUnique({ where: { chainId } });
+  }
+
   listSmartAccounts(chainId: number) {
     return this.prisma.smartAccount.findMany({
       where: { chainId },
@@ -38,7 +42,11 @@ export class IndexerRepository {
     });
   }
 
-  upsertIndexedUserOperation(input: {
+  /**
+   * Idempotent: re-scanning a block range (reorg overlap, webhook hint, manual poll) must not churn rows,
+   * refresh `confirmedAt`, or replace a richer bundler receipt that the receipts service already stored.
+   */
+  async upsertIndexedUserOperation(input: {
     hash: string;
     smartAccountId: number;
     chainId: number;
@@ -47,14 +55,29 @@ export class IndexerRepository {
     confirmedBlock: number;
     receipt: unknown;
   }) {
-    return this.prisma.userOperation.upsert({
+    const existing = await this.prisma.userOperation.findUnique({
+      where: { hash: input.hash },
+      select: { status: true, txHash: true, confirmedBlock: true, confirmedAt: true, receipt: true }
+    });
+    if (existing && existing.status === input.status && existing.txHash === input.txHash
+      && existing.confirmedBlock === input.confirmedBlock && existing.confirmedAt) {
+      return { changed: false as const };
+    }
+
+    await this.prisma.userOperation.upsert({
       where: { hash: input.hash },
       update: {
         status: input.status,
         txHash: input.txHash,
         confirmedBlock: input.confirmedBlock,
-        confirmedAt: new Date(),
-        receipt: input.receipt as Prisma.InputJsonValue
+        // Seen on chain: whatever the tracker concluded before (e.g. dropped) no longer applies.
+        droppedAt: null,
+        droppedReason: null,
+        nextCheckAt: null,
+        // Keep the first confirmation time unless the transaction moved (reorg) or was never stamped.
+        ...(existing?.confirmedAt && existing.txHash === input.txHash ? {} : { confirmedAt: new Date() }),
+        // A bundler receipt stored earlier is richer than our log summary; only replace it if the transaction moved.
+        ...(existing?.receipt && existing.txHash === input.txHash ? {} : { receipt: input.receipt as Prisma.InputJsonValue })
       },
       create: {
         hash: input.hash,
@@ -62,6 +85,7 @@ export class IndexerRepository {
         chainId: input.chainId,
         status: input.status,
         label: "Indexed UserOperation",
+        submittedVia: "indexer",
         txHash: input.txHash,
         confirmedBlock: input.confirmedBlock,
         confirmedAt: new Date(),
@@ -69,5 +93,6 @@ export class IndexerRepository {
         receipt: input.receipt as Prisma.InputJsonValue
       }
     });
+    return { changed: true as const, statusChanged: existing?.status !== input.status };
   }
 }

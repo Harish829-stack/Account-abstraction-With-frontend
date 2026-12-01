@@ -54,10 +54,10 @@ export class AdminController {
     return {
       chainId: parseChainId(body.chainId),
       name: name || undefined,
-      rpcUrl: parseOptionalString(body.rpcUrl, "rpcUrl", 512),
-      bundlerUrl: parseOptionalString(body.bundlerUrl, "bundlerUrl", 512),
-      explorerUrl: parseOptionalString(body.explorerUrl, "explorerUrl", 512),
-      explorerApiUrl: parseOptionalString(body.explorerApiUrl, "explorerApiUrl", 512),
+      rpcUrl: parseOptionalUrl(body.rpcUrl, "rpcUrl"),
+      bundlerUrl: parseOptionalUrl(body.bundlerUrl, "bundlerUrl"),
+      explorerUrl: parseOptionalUrl(body.explorerUrl, "explorerUrl"),
+      explorerApiUrl: parseOptionalUrl(body.explorerApiUrl, "explorerApiUrl"),
       explorerApiChainId: body.explorerApiChainId ? parsePositiveInteger(body.explorerApiChainId, "explorerApiChainId") : undefined,
       nativeSymbol: parseOptionalString(body.nativeSymbol, "nativeSymbol", 16),
       nativeName: parseOptionalString(body.nativeName, "nativeName", 64),
@@ -93,4 +93,21 @@ export class AdminController {
         ])
     );
   }
+}
+
+/** Endpoint URLs must be http(s): anything else (file:, javascript:, ws to internal hosts) is refused. */
+function parseOptionalUrl(value: unknown, field: string): string | undefined {
+  const raw = parseOptionalString(value, field, 512);
+  if (raw === undefined) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new BadRequestException(`${field} must be a valid URL`);
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new BadRequestException(`${field} must be an http(s) URL`);
+  }
+  if (url.username || url.password) throw new BadRequestException(`${field} must not contain credentials`);
+  return raw;
 }

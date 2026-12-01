@@ -22,11 +22,12 @@ export class HealthService {
   }
 
   async readiness(): Promise<HealthResponse> {
-    const checks = {
-      database: await this.measure(() => this.checkDatabase()),
-      redis: await this.measure(() => this.checkRedis()),
-      config: await this.measure(() => this.checkConfig())
-    };
+    const [database, redis, config] = await Promise.all([
+      this.measure(() => this.checkDatabase()),
+      this.measure(() => this.checkRedis()),
+      this.measure(() => this.checkConfig())
+    ]);
+    const checks = { database, redis, config };
 
     return {
       ...this.liveness(),
@@ -36,18 +37,18 @@ export class HealthService {
   }
 
   private async checkDatabase(): Promise<HealthCheckItem> {
-    await this.prisma.$queryRaw`SELECT 1`;
+    await withTimeout(this.prisma.$queryRaw`SELECT 1`, 3_000);
     return { status: "ok" };
   }
 
   private async checkRedis(): Promise<HealthCheckItem> {
-    const status = await this.redis.ping();
+    const status = await withTimeout(this.redis.ping(), 3_000);
     if (status === "disabled") return { status, message: "REDIS_URL is not configured" };
     return { status };
   }
 
   private async checkConfig(): Promise<HealthCheckItem> {
-    const config = await this.configService.getConfig();
+    const config = await withTimeout(this.configService.getConfig(), 3_000);
     if (config.chains.length === 0) {
       return { status: "error", message: "No active chains available" };
     }
@@ -59,12 +60,10 @@ export class HealthService {
     try {
       const result = await check();
       return { ...result, latencyMs: Date.now() - started };
-    } catch (error) {
-      return {
-        status: "error",
-        message: (error as Error).message,
-        latencyMs: Date.now() - started
-      };
+    } catch {
+      // Readiness is public (load balancers and orchestrators probe it without a session): never echo driver
+      // errors, which can contain hostnames or connection strings.
+      return { status: "error", message: "check failed", latencyMs: Date.now() - started };
     }
   }
 
@@ -74,4 +73,13 @@ export class HealthService {
     if (statuses.includes("degraded")) return "degraded";
     return "ok";
   }
+}
+
+/** A hung dependency must make readiness fail fast, not hang the probe. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); })
+  ]).finally(() => clearTimeout(timer));
 }

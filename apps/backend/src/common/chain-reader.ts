@@ -10,7 +10,9 @@
  */
 
 import { Injectable, Logger } from "@nestjs/common";
+import { Interface, formatUnits, type Result } from "ethers";
 import type { ResourceTag } from "./action-tags";
+import { jsonRpcCall } from "./json-rpc";
 
 // ── Minimal ABIs (only what we need per function) ────────────────────────────
 const ERC20_BALANCE_ABI = [
@@ -65,115 +67,69 @@ export interface MarketDataPatch {
   aaveUpdatedAt?: Date;
 }
 
-// ── Timeout wrapper ───────────────────────────────────────────────────────────
+// ── RPC access ────────────────────────────────────────────────────────────────
+// Every read goes through the shared RPC gateway (failover, per-provider budget, circuit breaker). This used to
+// create a new ethers provider per read (several per sync, WebSocket providers were never closed) and bypassed
+// fallbacks entirely.
 
-function withTimeout<T>(promise: Promise<T>, ms = 10_000, label = "RPC call"): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`[ChainReader] ${label} timed out after ${ms}ms`)), ms)
-    ),
-  ]);
-}
+const ERC20 = new Interface(ERC20_BALANCE_ABI);
+const POOL = new Interface(AAVE_POOL_ABI);
+const AGGREGATOR = new Interface(AGGREGATOR_ABI);
+const SA_VALIDATORS = new Interface(SA_VALIDATOR_ABI);
+const READ_TIMEOUT_MS = 10_000;
 
-// ── Dynamic ethers import (ESM-compatible) ────────────────────────────────────
-
-async function makeProvider(rpcUrl: string) {
-  const { ethers } = await import("ethers");
-  return rpcUrl.startsWith("wss://")
-    ? new ethers.WebSocketProvider(rpcUrl)
-    : new ethers.JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true, batchMaxCount: 1 });
+async function ethCall(rpcUrl: string, to: string, iface: Interface, fn: string, args: unknown[]): Promise<Result> {
+  const out = await jsonRpcCall<string>(rpcUrl, "eth_call", [{ to, data: iface.encodeFunctionData(fn, args) }, "latest"], READ_TIMEOUT_MS);
+  if (!out || out === "0x") throw new Error(`[ChainReader] ${fn} returned no data`);
+  return iface.decodeFunctionResult(fn, out);
 }
 
 // ── Individual read functions ─────────────────────────────────────────────────
 
 export async function readEthBalance(rpcUrl: string, address: string): Promise<string> {
-  const provider = await makeProvider(rpcUrl);
-  const balance = await withTimeout(provider.getBalance(address), 10_000, "eth_getBalance");
-  return balance.toString();
+  const balance = await jsonRpcCall<string>(rpcUrl, "eth_getBalance", [address, "latest"], READ_TIMEOUT_MS);
+  if (!balance) throw new Error("[ChainReader] eth_getBalance returned nothing");
+  return BigInt(balance).toString();
 }
 
-export async function readUsdcBalance(
-  rpcUrl: string,
-  saAddress: string,
-  usdcAddress: string
-): Promise<string> {
-  const { ethers } = await import("ethers");
-  const provider = await makeProvider(rpcUrl);
-  const usdc = new ethers.Contract(usdcAddress, ERC20_BALANCE_ABI, provider);
-  const balance = await withTimeout(usdc.balanceOf(saAddress), 10_000, "balanceOf(USDC)");
-  return balance.toString();
+export async function readUsdcBalance(rpcUrl: string, saAddress: string, usdcAddress: string): Promise<string> {
+  const [balance] = await ethCall(rpcUrl, usdcAddress, ERC20, "balanceOf", [saAddress]);
+  return BigInt(balance).toString();
 }
 
-export async function readApproval(
-  rpcUrl: string,
-  saAddress: string,
-  usdcAddress: string,
-  spender: string
-): Promise<string> {
-  const { ethers } = await import("ethers");
-  const provider = await makeProvider(rpcUrl);
-  const usdc = new ethers.Contract(usdcAddress, ERC20_BALANCE_ABI, provider);
-  const allowance = await withTimeout(
-    usdc.allowance(saAddress, spender),
-    10_000,
-    "allowance(USDC, paymaster)"
-  );
-  return allowance.toString();
+export async function readApproval(rpcUrl: string, saAddress: string, usdcAddress: string, spender: string): Promise<string> {
+  const [allowance] = await ethCall(rpcUrl, usdcAddress, ERC20, "allowance", [saAddress, spender]);
+  return BigInt(allowance).toString();
 }
 
 export async function readIsDeployed(rpcUrl: string, saAddress: string): Promise<boolean> {
-  const provider = await makeProvider(rpcUrl);
-  const code = await withTimeout(provider.getCode(saAddress), 10_000, "eth_getCode");
+  const code = await jsonRpcCall<string>(rpcUrl, "eth_getCode", [saAddress, "latest"], READ_TIMEOUT_MS);
+  if (code === null) throw new Error("[ChainReader] eth_getCode returned nothing");
   return code !== "0x";
 }
 
-export async function readSessionKeyModule(
-  rpcUrl: string,
-  saAddress: string,
-  sessionKeyValidatorAddress: string
-): Promise<boolean> {
-  const { ethers } = await import("ethers");
+export async function readSessionKeyModule(rpcUrl: string, saAddress: string, sessionKeyValidatorAddress: string): Promise<boolean> {
   // Sentinel address used by Nexus/Safe-style linked list: address(1)
   const SENTINEL = "0x0000000000000000000000000000000000000001";
-  const provider = await makeProvider(rpcUrl);
-  const sa = new ethers.Contract(saAddress, SA_VALIDATOR_ABI, provider);
   try {
-    const [validators]: [string[]] = await withTimeout(
-      sa.getValidatorsPaginated(SENTINEL, 10n),
-      10_000,
-      "getValidatorsPaginated"
-    );
-    return validators
-      .map((v: string) => v.toLowerCase())
-      .includes(sessionKeyValidatorAddress.toLowerCase());
+    const [validators] = await ethCall(rpcUrl, saAddress, SA_VALIDATORS, "getValidatorsPaginated", [SENTINEL, 10n]);
+    return (validators as string[]).map((v) => v.toLowerCase()).includes(sessionKeyValidatorAddress.toLowerCase());
   } catch {
     // Account may not be deployed yet — not an error
     return false;
   }
 }
 
-export async function readAavePosition(
-  rpcUrl: string,
-  saAddress: string,
-  poolAddress: string
-): Promise<{ depositedWei: string; earningsWei: string }> {
-  const { ethers } = await import("ethers");
-  const provider = await makeProvider(rpcUrl);
-  const pool = new ethers.Contract(poolAddress, AAVE_POOL_ABI, provider);
-
-  // Batch both calls in parallel — only 2 RPC calls total
-  const [earnedRaw, positionRaw] = await withTimeout(
-    Promise.all([pool.earned(saAddress), pool.positions(saAddress)]),
-    10_000,
-    "aave.earned + aave.positions"
-  );
-
-  return {
-    depositedWei: positionRaw.amount.toString(),
-    earningsWei: earnedRaw.toString(),
-  };
+export async function readAavePosition(rpcUrl: string, saAddress: string, poolAddress: string): Promise<{ depositedWei: string; earningsWei: string }> {
+  const [[earned], position] = await Promise.all([
+    ethCall(rpcUrl, poolAddress, POOL, "earned", [saAddress]),
+    ethCall(rpcUrl, poolAddress, POOL, "positions", [saAddress])
+  ]);
+  return { depositedWei: BigInt(position[0]).toString(), earningsWei: BigInt(earned).toString() };
 }
+
+/** A Chainlink answer older than this is not shown as the current price. */
+const MAX_PRICE_AGE_SECONDS = Number(process.env.PRICE_FEED_MAX_AGE_SECONDS) > 0 ? Number(process.env.PRICE_FEED_MAX_AGE_SECONDS) : 3 * 60 * 60;
 
 export async function readMarketData(
   rpcUrl: string,
@@ -181,22 +137,23 @@ export async function readMarketData(
   priceFeedAddress: string | undefined,
   poolAddress: string | undefined
 ): Promise<MarketDataPatch> {
-  const { ethers } = await import("ethers");
-  const provider = await makeProvider(rpcUrl);
   const now = new Date();
   const patch: MarketDataPatch = {};
 
   // ── Chainlink ETH/USD price ───────────────────────────────────────────────
   if (priceFeedAddress) {
     try {
-      const feed = new ethers.Contract(priceFeedAddress, AGGREGATOR_ABI, provider);
-      const [roundData, decimals] = await withTimeout(
-        Promise.all([feed.latestRoundData(), feed.decimals()]),
-        10_000,
-        "Chainlink latestRoundData"
-      );
-      const { answer } = roundData;
-      if (answer > 0n) {
+      const [roundData, [decimals]] = await Promise.all([
+        ethCall(rpcUrl, priceFeedAddress, AGGREGATOR, "latestRoundData", []),
+        ethCall(rpcUrl, priceFeedAddress, AGGREGATOR, "decimals", [])
+      ]);
+      const answer = BigInt(roundData[1]);
+      const updatedAt = Number(roundData[3]);
+      const roundId = BigInt(roundData[0]);
+      const answeredInRound = BigInt(roundData[4]);
+      // Stale or incomplete rounds are ignored (the last good price stays in the database with its timestamp).
+      const fresh = updatedAt > 0 && Math.floor(now.getTime() / 1000) - updatedAt <= MAX_PRICE_AGE_SECONDS && answeredInRound >= roundId;
+      if (answer > 0n && fresh) {
         const divisor = 10n ** BigInt(Number(decimals));
         patch.ethPriceUsd = (Number(answer) / Number(divisor)).toFixed(6);
         patch.usdcPriceUsd = "1.000000"; // USDC is pegged; no second feed needed
@@ -210,20 +167,15 @@ export async function readMarketData(
   // ── Aave APY + liquidity ──────────────────────────────────────────────────
   if (poolAddress && usdcAddress) {
     try {
-      const POOL_LIQUIDITY_ABI = ["function balanceOf(address) view returns (uint256)"];
-      const pool = new ethers.Contract(poolAddress, AAVE_POOL_ABI, provider);
-      const usdc = new ethers.Contract(usdcAddress, POOL_LIQUIDITY_ABI, provider);
-
-      const [apyRaw, liquidityRaw] = await withTimeout(
-        Promise.all([pool.apy(), usdc.balanceOf(poolAddress)]),
-        10_000,
-        "aave.apy + pool liquidity"
-      );
+      const [[apyRaw], [liquidityRaw]] = await Promise.all([
+        ethCall(rpcUrl, poolAddress, POOL, "apy", []),
+        ethCall(rpcUrl, usdcAddress, ERC20, "balanceOf", [poolAddress])
+      ]);
 
       // APY is in basis points (e.g. 482 = 4.82%)
       patch.aaveApyBps = Number(apyRaw);
       // Human-readable with 6 decimals (MockUSDC)
-      patch.aaveLiquidity = ethers.formatUnits(liquidityRaw, 6);
+      patch.aaveLiquidity = formatUnits(liquidityRaw, 6);
       patch.aaveUpdatedAt = now;
     } catch {
       // Non-fatal

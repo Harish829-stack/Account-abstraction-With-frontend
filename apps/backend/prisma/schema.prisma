@@ -90,7 +90,11 @@ model SmartAccount {
   aaveEarningsWei        String    @default("0")
   ledgerUpdatedAt        DateTime?
 
+  // Set once this address has been registered with the provider's address-activity webhook.
+  webhookSyncedAt        DateTime?
+
   @@unique([chainId, address])
+  @@index([chainId, webhookSyncedAt])
 }
 
 model Guardian {
@@ -146,6 +150,15 @@ model UserOperation {
   receipt         Json?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
+  // ─── Receipt tracker state (pending -> confirmed | reverted | dropped) ────
+  trackAttempts   Int          @default(0)
+  nextCheckAt     DateTime?
+  lastTrackError  String?
+  droppedReason   String?
+  /// Who submitted it: "client" (reported by an app) or "proxy" (sent through the backend bundler proxy).
+  submittedVia    String?
+
+  @@index([status, nextCheckAt])
 }
 
 model MultisigProposal {
@@ -235,4 +248,49 @@ model ChainMarketData {
   aaveUpdatedAt  DateTime?
 
   @@index([chainId])
+}
+
+// Raw inbound provider webhooks. Stored first, answered fast, processed by a worker with retries.
+// A webhook is only a hint to look at a block range; the indexer's own polling stays the source of truth.
+model WebhookEvent {
+  id            Int       @id @default(autoincrement())
+  provider      String
+  externalId    String
+  webhookId     String?
+  chainId       Int?
+  status        String    @default("pending") // pending | processing | done | failed
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  lockedUntil   DateTime?
+  lastError     String?
+  hintFromBlock Int?
+  hintToBlock   Int?
+  hintAddresses Json?
+  payload       Json
+  receivedAt    DateTime  @default(now())
+  processedAt   DateTime?
+
+  @@unique([provider, externalId])
+  @@index([status, nextAttemptAt])
+  @@index([receivedAt])
+}
+
+/// One row per sponsorship the ERC-7677 paymaster proxy approved (pm_getPaymasterData). It is both the audit log and
+/// the ledger daily budgets are checked against. Re-signing the same (chain, sender, nonce) replaces the reservation.
+model PaymasterSponsorship {
+  id          Int      @id @default(autoincrement())
+  chainId     Int
+  sender      String
+  nonce       String
+  userOpHash  String?
+  mode        String
+  paymaster   String
+  maxCostWei  Decimal  @db.Decimal(78, 0)
+  requestedBy String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([chainId, sender, nonce])
+  @@index([chainId, sender, createdAt])
+  @@index([chainId, createdAt])
 }

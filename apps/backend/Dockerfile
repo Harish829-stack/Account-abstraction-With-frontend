@@ -21,6 +21,14 @@ RUN npx prisma generate
 # Build NestJS app
 RUN npm run build
 
+ENV NODE_ENV=production
+# Never run the API as root.
+USER node
+
 EXPOSE 3001
 
-CMD ["npm", "run", "start:container"]
+# Liveness only; readiness (database/redis) is at /health/ready for the orchestrator.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3001)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["sh", "./scripts/start-container.sh"]

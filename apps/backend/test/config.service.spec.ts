@@ -118,4 +118,33 @@ describe("ConfigService", () => {
     expect(redis.del).toHaveBeenCalledWith("app_config");
     expect(redis.setJson).toHaveBeenCalled();
   });
+
+  it("hides the provider bundler URL behind the backend proxy when CONFIG_BUNDLER_VIA_PROXY is on", async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { CONFIG_BUNDLER_VIA_PROXY: "true", PUBLIC_API_URL: "https://api.example.invalid/" });
+    try {
+      const moduleRef = await Test.createTestingModule({
+        providers: [
+          ConfigService,
+          { provide: PrismaService, useValue: {
+            chain: { findMany: jest.fn().mockResolvedValue([{
+              chainId: 11155111, name: "Sepolia", isTestnet: true, isActive: true, viewOnly: false, rpcUrl: "https://rpc.invalid",
+              bundlerUrl: "https://bundler.invalid/v2/SECRET_KEY", explorerUrl: "https://x.invalid", explorerApiUrl: null, explorerApiChainId: null,
+              nativeName: "Ether", nativeSymbol: "ETH", nativeDecimals: 18, minPriorityFeeWei: "1", minFeeWei: "1", contracts: []
+            }]) },
+            sharedContract: { findMany: jest.fn().mockResolvedValue([]) }
+          } },
+          { provide: RedisService, useValue: { get: jest.fn().mockResolvedValue(null), setJson: jest.fn() } }
+        ]
+      }).compile();
+      const config = await moduleRef.get(ConfigService).getConfig();
+      expect(config.chains[0]).toEqual(expect.objectContaining({
+        bundlerUrl: "https://api.example.invalid/bundler/11155111",
+        paymasterServiceUrl: "https://api.example.invalid/paymaster/11155111"
+      }));
+      expect(JSON.stringify(config)).not.toContain("SECRET_KEY");
+    } finally {
+      process.env = saved;
+    }
+  });
 });

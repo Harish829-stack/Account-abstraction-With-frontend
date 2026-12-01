@@ -47,11 +47,13 @@ describe("independent signer execution policy", () => {
   });
 
   it("binds swap output to this account and the configured path", () => {
-    const data = (recipient: string) => swap.encodeFunctionData("swapExactETHForTokens", [
-      0, [WETH, TOKEN], recipient, Math.floor(Date.now() / 1000) + 60
+    const data = (recipient: string, minOut = 1) => swap.encodeFunctionData("swapExactETHForTokens", [
+      minOut, [WETH, TOKEN], recipient, Math.floor(Date.now() / 1000) + 60
     ]);
     expect(() => assertAgentExecution(single(ROUTER, 1n, data(ACCOUNT)), ACCOUNT, "uniswap", "1", contracts)).not.toThrow();
     expect(() => assertAgentExecution(single(ROUTER, 1n, data(RECIPIENT)), ACCOUNT, "uniswap", "1", contracts)).toThrow();
     expect(() => assertAgentExecution("0x", ACCOUNT, "uniswap", "1", contracts)).toThrow();
+    // No slippage protection: refused.
+    expect(() => assertAgentExecution(single(ROUTER, 1n, data(ACCOUNT, 0)), ACCOUNT, "uniswap", "1", contracts)).toThrow();
   });
 });

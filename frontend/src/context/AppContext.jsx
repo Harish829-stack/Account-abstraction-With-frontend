@@ -508,56 +508,25 @@ export const AppProvider = ({ children }) => {
       }
 
       const entryPointAddress = SHARED_CONTRACTS.ENTRY_POINT;
-      if (!opChain?.explorerApiUrl || !entryPointAddress) return;
+      if (!entryPointAddress) return;
       
-      // Etherscan V2 API unifies all chains under a single API endpoint and key!
-      const apiKey = import.meta.env.VITE_ETHERSCAN_API_KEY;
-      const baseUrl = opChain.explorerApiUrl;
-      
-      const topic0 = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"; // UserOperationEvent
-      const paddedSender = ethers.zeroPadValue(saAddress, 32);
-      
-      // Remove offset so it fetches all logs, as sort=desc is ignored by some explorer API endpoints
-      const url = `${baseUrl}?chainid=${opChain.explorerApiChainId || opChain.chainId}&module=logs&action=getLogs&fromBlock=0&toBlock=latest&address=${entryPointAddress}&topic0=${topic0}&topic0_2_opr=and&topic2=${paddedSender}&apikey=${apiKey}`;
-      
-      const res = await fetch(url);
-      const data = await res.json();
-      
+      // The backend indexer is the source of history. The old explorer fallback shipped an Etherscan API key in the
+      // public bundle (VITE_ETHERSCAN_API_KEY), so only a small direct RPC read remains as the offline fallback.
       let formattedOps = [];
+      const epContract = new ethers.Contract(entryPointAddress, IEntryPointABI, _provider);
+      const filter = epContract.filters.UserOperationEvent(null, saAddress);
+      const blockNum = await _provider.getBlockNumber();
+      const events = await epContract.queryFilter(filter, Math.max(0, blockNum - 9), blockNum);
+      const last10 = events.slice(-10).reverse();
       
-      if (data.status === "1" && Array.isArray(data.result)) {
-        // Successfully fetched from Explorer API
-        // Reverse the array to guarantee newest is on top (descending order)
-        formattedOps = data.result.reverse().map(log => {
-          // data structure of UserOperationEvent: 
-          // topic1 = userOpHash, topic2 = sender, topic3 = paymaster
-          // data = [nonce, success, actualGasCost, actualGasUsed]
-          const decodedData = ethers.AbiCoder.defaultAbiCoder().decode(["uint256", "bool", "uint256", "uint256"], log.data);
-          return {
-            userOpHash: log.topics[1],
-            status: decodedData[1] ? 'Success' : 'Reverted',
-            txHash: log.transactionHash,
-            timestamp: log.timeStamp ? parseInt(log.timeStamp, 16) * 1000 : null
-          };
-        });
-      } else {
-        // Fallback to strict tiny RPC range if API fails or API key is missing
-        console.warn("Explorer API failed or no logs, falling back to strict RPC getLogs", data);
-        const epContract = new ethers.Contract(entryPointAddress, IEntryPointABI, _provider);
-        const filter = epContract.filters.UserOperationEvent(null, saAddress);
-        const blockNum = await _provider.getBlockNumber();
-        const events = await epContract.queryFilter(filter, Math.max(0, blockNum - 9), blockNum);
-        const last10 = events.slice(-10).reverse();
-        
-        formattedOps = await Promise.all(last10.map(async (e) => {
-          return {
-            userOpHash: e.args[0],
-            status: e.args[4] ? 'Success' : 'Reverted',
-            txHash: e.transactionHash,
-            timestamp: null // Skip block timestamp fetch to save RPC calls
-          };
-        }));
-      }
+      formattedOps = await Promise.all(last10.map(async (e) => {
+        return {
+          userOpHash: e.args[0],
+          status: e.args[4] ? 'Success' : 'Reverted',
+          txHash: e.transactionHash,
+          timestamp: null // Skip block timestamp fetch to save RPC calls
+        };
+      }));
       
       setRecentOps(formattedOps.slice(0, 10));
     } catch (err) {
