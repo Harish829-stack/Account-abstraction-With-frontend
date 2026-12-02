@@ -277,10 +277,12 @@ export const ChatbotProvider = ({ children }) => {
                 chainId: chainId ? chainId.toString() : String(getDefaultChainId())
             });
             
-            const aiMsg = { 
-                role: "agent", 
+            const aiMsg = {
+                role: "agent",
                 content: res.data.reply,
-                ops: res.data.ops || []
+                ops: res.data.ops || [],
+                // Server-built summary + simulated balance changes; Confirm/Cancel decide whether it runs.
+                pendingAction: res.data.pendingAction || null
             };
 
             (res.data.ops || []).forEach((op) => {
@@ -296,6 +298,36 @@ export const ChatbotProvider = ({ children }) => {
             setAgentMessages(activeAgentAddress, (prev) => [...prev, {
                 role: "agent",
                 content: getFriendlyErrorMessage(e, "Sorry, I could not complete that request. Please try again.")
+            }]);
+        } finally {
+            setIsChatLoading(false);
+        }
+    };
+
+    /** Confirm or cancel an action the assistant prepared. The server runs its own stored, re-simulated calldata. */
+    const resolvePendingAction = async (actionId, decision) => {
+        if (!activeAgentAddress || !actionId) return;
+        const agentAddress = activeAgentAddress;
+        const markResolved = (status) => setAgentMessages(agentAddress, (prev) => prev.map((m) => (
+            m.pendingAction?.id === actionId ? { ...m, pendingAction: { ...m.pendingAction, status } } : m
+        )));
+        markResolved(decision === "confirm" ? "confirming" : "cancelling");
+        setIsChatLoading(true);
+        try {
+            const res = await axios.post(`${CHATBOT_API_URL}/api/chat/actions/${actionId}/${decision}`, {
+                smartAccountAddress,
+                chainId: chainId ? chainId.toString() : String(getDefaultChainId())
+            });
+            markResolved(decision === "confirm" ? "confirmed" : "cancelled");
+            (res.data.ops || []).forEach((op) => {
+                if (op.opHash) trackOp(op.opHash, `${activeAgent?.name || "AI Agent"} Operation ${op.iteration || ""}`.trim(), { tags: op.tags });
+            });
+            setAgentMessages(agentAddress, (prev) => [...prev, { role: "agent", content: res.data.reply || "Done.", ops: res.data.ops || [] }]);
+        } catch (e) {
+            markResolved("failed");
+            setAgentMessages(agentAddress, (prev) => [...prev, {
+                role: "agent",
+                content: getFriendlyErrorMessage(e, "Sorry, I could not complete that action. Please try again.")
             }]);
         } finally {
             setIsChatLoading(false);
@@ -327,6 +359,7 @@ export const ChatbotProvider = ({ children }) => {
             messagesByAgent,
             messages,
             sendMessage,
+            resolvePendingAction,
             clearMessages,
             isAgentConfigured,
             agentStatus,

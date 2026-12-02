@@ -32,6 +32,9 @@ const {
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
 const { loadChains } = require('./chains');
+const { describeIntent, simulateExecution, decideTier, publicPreview } = require('./agentPipeline');
+const { createMemoryStore } = require('./kvStore');
+const { createPendingActions } = require('./pendingActions');
 
 const chainRegistry = loadChains();
 if (chainRegistry.enabledChainIds.length === 0) {
@@ -111,6 +114,9 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: Number(proces
 const providerFor = createProviderCache();
 const withAccountLock = createKeyedLock();
 const idempotency = createIdempotencyStore();
+// Pending confirmations and the recipients each assistant has already paid.
+const kv = createMemoryStore();
+const pendingActions = createPendingActions(kv);
 const agentStoreApiUrl = (process.env.AGENT_STORE_API_URL || process.env.CONFIG_API_URL || '').replace(/\/$/, '');
 const defaultChainId = chainRegistry.defaultChainId;
 
@@ -463,41 +469,9 @@ app.post('/api/chat', async (req, res) => {
         return res.status(status).json(body);
     };
 
-    const activeChainInfo = await getBackendChainInfo(requestedChainId);
-    // This service's own .env wins; the backend config only fills gaps.
-    const rpcUrl = localChain.rpcUrl || activeChainInfo?.rpcUrl;
-    const bundlerUrl = localChain.bundlerUrl || activeChainInfo?.bundlerUrl;
-    if (!rpcUrl || !bundlerUrl) {
-        return res.status(503).json({ code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
-    }
-    let chainProvider;
-    try {
-        chainProvider = providerFor(rpcUrl, requestedChainId);
-    } catch {
-        return res.status(503).json({ code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
-    }
-
-    const config = await getStoredAgent(smartAccountAddress, requestedChainId, agentAddress).catch((error) => {
-            console.error('[Agent] Failed to load persisted agent:', error.response?.status || error.message);
-            return null;
-        });
-    if (!config) {
-        return res.status(400).json({ error: 'Agent not configured. Please initialize agent first.' });
-    }
-    const runtimeStatus = getAgentRuntimeStatus(config);
-    if (config.authorized === false || runtimeStatus === 'pending') {
-        return res.status(400).json({ error: 'Agent is not authorized on-chain yet.' });
-    }
-    if (runtimeStatus === 'revoked') {
-        return res.status(400).json({ error: 'Agent has been revoked. Create or select an active agent.' });
-    }
-    if (runtimeStatus === 'expired') {
-        return res.status(400).json({ error: 'Agent access has expired. Create a new agent.' });
-    }
-    // Nexus 1.3.3: every agent is a SmartSessions session.
-    if (config.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
-        return res.status(500).json({ code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
-    }
+    const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress });
+    if (loaded.error) return res.status(loaded.error.status).json(loaded.error.body);
+    const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
 
     try {
         // 1. Setup tools based on scope
@@ -553,134 +527,277 @@ app.post('/api/chat', async (req, res) => {
         } catch (validationError) {
             return res.json({ reply: `Rejected: ${validationError.message}.`, ops: [] });
         }
-        const operationTags = TOOL_ACTION_TAGS[toolCall.function.name] || [ActionTag.FULL_SYNC];
+        const toolName = toolCall.function.name;
+        const operationTags = TOOL_ACTION_TAGS[toolName] || [ActionTag.FULL_SYNC];
 
-        // 4. Build, sign and submit. One chat at a time per account, so nonces never collide.
-        return await withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
-            const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
-            const entryPoint = new ethers.Contract(
-                smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                ['function getNonce(address sender, uint192 key) view returns (uint256)'],
-                chainProvider
-            );
-            let baseNonce;
-            try {
-                baseNonce = await entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
-            } catch (e) {
-                return res.status(500).json({ code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
-            }
-
-            const agentWallet = {
-                address: config.agentAddress,
-                signUserOp: async (userOp) => {
-                    const result = await agentStoreRequest('post',
-                        `/agents/internal/${encodeURIComponent(smartAccountAddress)}/${encodeURIComponent(config.agentAddress)}/sign`,
-                        { chainId: requestedChainId, userOp });
-                    if (!result?.signature) throw new Error('The signing service is unavailable.');
-                    return result.signature;
-                }
-            };
-            const opsResults = [];
-
-            // ── Waterfall Gas Routing ────────────────────────────────────────────
-            // Route A → custom token paymaster, Route B → native ETH fallback, Route C → throws, message returned to user
-            let paymasterRoute = null;
-            let gasNote = '';
-            const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
-            const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
-
-            if (paymasterAddress && gasTokenAddress) {
-                try {
-                    const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
-                    const { maxFeePerGas } = await getDynamicGasFees(chainProvider);
-                    const dummyOp = {
-                        sender: smartAccountAddress,
-                        nonce: '0x' + baseNonce.toString(16),
-                        callData,
-                        callGasLimit: '0x0',
-                        verificationGasLimit: '0x0',
-                        preVerificationGas: '0x0',
-                        maxFeePerGas: '0x' + maxFeePerGas.toString(16),
-                        maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
-                        paymaster: '0x',
-                        paymasterVerificationGasLimit: '0x',
-                        paymasterPostOpGasLimit: '0x',
-                        paymasterData: '0x',
-                        // Smart Sessions USE stub (every agent is a Smart Sessions agent)
-                        signature: getStubSignature({ nonce: baseNonce }, { permissionId: config.permissionId }),
-                    };
-
-                    let gasEstimate;
-                    try {
-                        gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
-                    } catch (estErr) {
-                        console.warn('[PaymasterRouter] Estimation failed for routing, using safe fallbacks:', estErr.message);
-                        gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
-                    }
-
-                    // Token cost uses the cached Chainlink ETH/USD price from the backend; a configured fallback otherwise.
-                    const ethPriceUsd = await getEthPriceUsd(requestedChainId);
-                    const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
-
-                    paymasterRoute = await resolvePaymasterRoute({
-                        provider: chainProvider,
-                        smartAccountAddress,
-                        paymasterAddress,
-                        gasTokenAddress,
-                        tokenEthExchangeRate,
-                        gasEstimate,
-                        maxFeePerGas,
-                        entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                    });
-
-                    gasNote = paymasterRoute.gasNote || '';
-                    console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route}`);
-                } catch (routeErr) {
-                    return reply(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
-                }
-            } else {
-                gasNote = 'Gas paid in native ETH (paymaster not configured).';
-            }
-
-            for (let i = 0; i < repeatCount; i++) {
-                const currentNonce = baseNonce + BigInt(i);
-                try {
-                    const opHash = await buildAndSendAgentOp(
-                        agentWallet,
-                        chainProvider,
-                        smartAccountAddress,
-                        callData,
-                        smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                        smartSessions.ADDRESSES.SMART_SESSIONS,
-                        currentNonce,
-                        bundlerUrl,
-                        paymasterRoute,
-                        sessionInfo
-                    );
-                    // Wait for each UserOp to be mined before sending the next one
-                    const receipt = await waitForUserOp(opHash, 90000, bundlerUrl);
-                    const explorerUrl = localChain.explorerUrl;
-                    let txUrl = `${explorerUrl}/search?f=0&q=${opHash}`;
-                    if (receipt?.receipt?.transactionHash) txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
-                    opsResults.push({ iteration: i + 1, opHash, txUrl, tags: operationTags });
-                } catch (err) {
-                    console.error(`[Chat] Operation ${i + 1} failed.`);
-                    // Partial success is still a result the client must not blindly retry.
-                    return reply(opsResults.length > 0 ? 207 : 500, { ...toPublicError(err), opsResults });
-                }
-            }
-
-            const routeTag = paymasterRoute?.route === 'A' ? ' via custom token paymaster' : ' via native ETH';
-            return reply(200, {
-                reply: `I have initiated ${repeatCount} operation(s) on your behalf${routeTag}. ${gasNote}`.trim(),
-                ops: opsResults
+        // 4. Describe (server-side), simulate, then run automatically or ask the user to confirm.
+        const contracts = { usdc: localChain.usdcToken || activeChainInfo?.contracts?.usdcToken };
+        let intent;
+        try {
+            intent = describeIntent(toolName, callData, { account: smartAccountAddress, usdc: contracts.usdc, repeat: repeatCount });
+        } catch {
+            return res.status(500).json({ code: 'INTENT_UNAVAILABLE', error: 'This action could not be prepared. Please try again.' });
+        }
+        const simulation = await simulateExecution({ provider: chainProvider, account: smartAccountAddress, callData,
+            entryPoint: smartSessions.ADDRESSES.ENTRY_POINT_V07, expected: intent.expected, repeat: repeatCount });
+        if (simulation.reverted) {
+            return reply(200, { reply: `I checked this first and it would fail: ${simulation.reason}. Nothing was sent.`, ops: [], preview: publicPreview(intent, simulation) });
+        }
+        if (simulation.mismatches?.length) {
+            return reply(200, { reply: 'I checked this first and the balance changes did not match the request, so nothing was sent.', ops: [], preview: publicPreview(intent, simulation) });
+        }
+        const recipientsKey = `paid-recipients:${requestedChainId}:${smartAccountAddress.toLowerCase()}:${config.agentAddress.toLowerCase()}`;
+        const knownRecipient = intent.recipient ? await kv.sismember(recipientsKey, intent.recipient.toLowerCase()) : true;
+        const tier = decideTier({ intent, simulation, knownRecipient });
+        const preview = publicPreview(intent, simulation);
+        if (tier.requiresConfirmation) {
+            const pending = await pendingActions.create({
+                userAddress: String(req.auth.address).toLowerCase(), smartAccountAddress: smartAccountAddress.toLowerCase(), chainId: requestedChainId,
+                agentAddress: config.agentAddress.toLowerCase(), toolName, callData, repeatCount, recipient: intent.recipient
             });
-        });
+            return reply(200, {
+                reply: `Please confirm: ${intent.text}. I need your approval because ${tier.reasons.join('; ')}.`,
+                ops: [],
+                pendingAction: { id: pending.id, expiresAt: new Date(pending.expiresAt).toISOString(), reasons: tier.reasons, ...preview }
+            });
+        }
+        const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags });
+        if (outcome.status < 300 && intent.recipient) await kv.sadd(recipientsKey, intent.recipient.toLowerCase());
+        return reply(outcome.status, { ...outcome.body, preview });
     } catch (error) {
         console.error('[Chat] Request failed.');
         res.status(500).json(toPublicError(error));
     }
 });
+
+const PENDING_ERRORS = Object.freeze({
+    NOT_FOUND: [404, 'This confirmation was not found. It may have been used already.'],
+    EXPIRED: [410, 'This confirmation has expired. Ask the assistant again.'],
+    FORBIDDEN: [403, 'This confirmation belongs to another wallet or account.']
+});
+
+/** Runs an action the user confirmed: the stored calldata, re-simulated against the current chain state. */
+app.post('/api/chat/actions/:id/confirm', async (req, res) => {
+    const { smartAccountAddress, chainId } = req.body || {};
+    if (!normalizeAddress(smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
+    if (!chatLimiter(req.auth?.address || req.ip)) return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Please wait a moment.' });
+    const requestedChainId = Number(chainId || defaultChainId);
+    const localChain = chainRegistry.get(requestedChainId);
+    if (!localChain) return res.status(400).json({ code: 'WRONG_NETWORK', error: `Chain ${requestedChainId} is not enabled.` });
+    const claimed = await pendingActions.claim(req.params.id, { userAddress: req.auth.address, smartAccountAddress, chainId: requestedChainId });
+    if (claimed.error) {
+        const [status, error] = PENDING_ERRORS[claimed.error];
+        return res.status(status).json({ code: claimed.error, error });
+    }
+    const action = claimed.action;
+    try {
+        const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress: action.agentAddress });
+        if (loaded.error) return res.status(loaded.error.status).json(loaded.error.body);
+        const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
+        const intent = describeIntent(action.toolName, action.callData, {
+            account: smartAccountAddress, usdc: localChain.usdcToken || activeChainInfo?.contracts?.usdcToken, repeat: action.repeatCount
+        });
+        const simulation = await simulateExecution({ provider: chainProvider, account: smartAccountAddress, callData: action.callData,
+            entryPoint: smartSessions.ADDRESSES.ENTRY_POINT_V07, expected: intent.expected, repeat: action.repeatCount });
+        const preview = publicPreview(intent, simulation);
+        if (simulation.reverted || simulation.mismatches?.length) {
+            return res.json({ reply: `I checked again before sending and it would not go through${simulation.reason ? `: ${simulation.reason}` : ''}. Nothing was sent.`, ops: [], preview });
+        }
+        const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData: action.callData, localChain,
+            activeChainInfo, bundlerUrl, repeatCount: action.repeatCount, operationTags: TOOL_ACTION_TAGS[action.toolName] || [ActionTag.FULL_SYNC] });
+        if (outcome.status < 300 && intent.recipient) {
+            await kv.sadd(`paid-recipients:${requestedChainId}:${smartAccountAddress.toLowerCase()}:${action.agentAddress}`, intent.recipient.toLowerCase());
+        }
+        return res.status(outcome.status).json({ ...outcome.body, preview });
+    } catch (error) {
+        console.error('[Chat] Confirmed action failed.');
+        return res.status(500).json(toPublicError(error));
+    }
+});
+
+app.post('/api/chat/actions/:id/cancel', async (req, res) => {
+    const { smartAccountAddress, chainId } = req.body || {};
+    if (!normalizeAddress(smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
+    const result = await pendingActions.cancel(req.params.id, { userAddress: req.auth.address, smartAccountAddress, chainId: Number(chainId || defaultChainId) });
+    if (result.error && result.error !== 'NOT_FOUND' && result.error !== 'EXPIRED') {
+        const [status, error] = PENDING_ERRORS[result.error];
+        return res.status(status).json({ code: result.error, error });
+    }
+    return res.json({ cancelled: true, reply: 'Cancelled. Nothing was sent.' });
+});
+
+/**
+ * Chain endpoints + the stored agent for a request, with every status check the chat and confirm paths share.
+ * Returns { error: { status, body } } or { activeChainInfo, rpcUrl, bundlerUrl, chainProvider, config }.
+ */
+async function loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress }) {
+    const fail = (status, body) => ({ error: { status, body } });
+    const activeChainInfo = await getBackendChainInfo(requestedChainId);
+    // This service's own .env wins; the backend config only fills gaps.
+    const rpcUrl = localChain.rpcUrl || activeChainInfo?.rpcUrl;
+    const bundlerUrl = localChain.bundlerUrl || activeChainInfo?.bundlerUrl;
+    if (!rpcUrl || !bundlerUrl) {
+        return fail(503, { code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
+    }
+    let chainProvider;
+    try {
+        chainProvider = providerFor(rpcUrl, requestedChainId);
+    } catch {
+        return fail(503, { code: 'CHAIN_NOT_CONFIGURED', error: 'This network is not fully configured for assistants yet.' });
+    }
+
+    const config = await getStoredAgent(smartAccountAddress, requestedChainId, agentAddress).catch((error) => {
+            console.error('[Agent] Failed to load persisted agent:', error.response?.status || error.message);
+            return null;
+        });
+    if (!config) {
+        return fail(400, { error: 'Agent not configured. Please initialize agent first.' });
+    }
+    const runtimeStatus = getAgentRuntimeStatus(config);
+    if (config.authorized === false || runtimeStatus === 'pending') {
+        return fail(400, { error: 'Agent is not authorized on-chain yet.' });
+    }
+    if (runtimeStatus === 'revoked') {
+        return fail(400, { error: 'Agent has been revoked. Create or select an active agent.' });
+    }
+    if (runtimeStatus === 'expired') {
+        return fail(400, { error: 'Agent access has expired. Create a new agent.' });
+    }
+    // Nexus 1.3.3: every agent is a SmartSessions session.
+    if (config.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(config.permissionId || '')) {
+        return fail(500, { code: 'AGENT_MISCONFIGURED', error: 'This assistant is missing its session data. Revoke it and create a new one.' });
+    }
+
+    return { activeChainInfo, rpcUrl, bundlerUrl, chainProvider, config };
+}
+
+/**
+ * Signs and sends an already-approved action (auto tier, or confirmed by the user). One action at a time per account,
+ * so nonces never collide. Returns { status, body } instead of writing the response.
+ */
+async function executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags }) {
+    const result = (status, body) => ({ status, body });
+    return withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
+        const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
+        const entryPoint = new ethers.Contract(
+            smartSessions.ADDRESSES.ENTRY_POINT_V07,
+            ['function getNonce(address sender, uint192 key) view returns (uint256)'],
+            chainProvider
+        );
+        let baseNonce;
+        try {
+            baseNonce = await entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
+        } catch (e) {
+            return result(500, { code: 'NONCE_UNAVAILABLE', error: 'We could not prepare the account nonce. Please try again.' });
+        }
+
+        const agentWallet = {
+            address: config.agentAddress,
+            signUserOp: async (userOp) => {
+                const signed = await agentStoreRequest('post',
+                    `/agents/internal/${encodeURIComponent(smartAccountAddress)}/${encodeURIComponent(config.agentAddress)}/sign`,
+                    { chainId: requestedChainId, userOp });
+                if (!signed?.signature) throw new Error('The signing service is unavailable.');
+                return signed.signature;
+            }
+        };
+        const opsResults = [];
+
+        // ── Waterfall Gas Routing ────────────────────────────────────────────
+        // Route A → custom token paymaster, Route B → native ETH fallback, Route C → throws, message returned to user
+        let paymasterRoute = null;
+        let gasNote = '';
+        const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
+        const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
+
+        if (paymasterAddress && gasTokenAddress) {
+            try {
+                const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
+                const { maxFeePerGas } = await getDynamicGasFees(chainProvider);
+                const dummyOp = {
+                    sender: smartAccountAddress,
+                    nonce: '0x' + baseNonce.toString(16),
+                    callData,
+                    callGasLimit: '0x0',
+                    verificationGasLimit: '0x0',
+                    preVerificationGas: '0x0',
+                    maxFeePerGas: '0x' + maxFeePerGas.toString(16),
+                    maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
+                    paymaster: '0x',
+                    paymasterVerificationGasLimit: '0x',
+                    paymasterPostOpGasLimit: '0x',
+                    paymasterData: '0x',
+                    // Smart Sessions USE stub (every agent is a Smart Sessions agent)
+                    signature: getStubSignature({ nonce: baseNonce }, { permissionId: config.permissionId }),
+                };
+
+                let gasEstimate;
+                try {
+                    gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
+                } catch (estErr) {
+                    console.warn('[PaymasterRouter] Estimation failed for routing, using safe fallbacks:', estErr.message);
+                    gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
+                }
+
+                // Token cost uses the cached Chainlink ETH/USD price from the backend; a configured fallback otherwise.
+                const ethPriceUsd = await getEthPriceUsd(requestedChainId);
+                const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
+
+                paymasterRoute = await resolvePaymasterRoute({
+                    provider: chainProvider,
+                    smartAccountAddress,
+                    paymasterAddress,
+                    gasTokenAddress,
+                    tokenEthExchangeRate,
+                    gasEstimate,
+                    maxFeePerGas,
+                    entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                });
+
+                gasNote = paymasterRoute.gasNote || '';
+                console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route}`);
+            } catch (routeErr) {
+                return result(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
+            }
+        } else {
+            gasNote = 'Gas paid in native ETH (paymaster not configured).';
+        }
+
+        for (let i = 0; i < repeatCount; i++) {
+            const currentNonce = baseNonce + BigInt(i);
+            try {
+                const opHash = await buildAndSendAgentOp(
+                    agentWallet,
+                    chainProvider,
+                    smartAccountAddress,
+                    callData,
+                    smartSessions.ADDRESSES.ENTRY_POINT_V07,
+                    smartSessions.ADDRESSES.SMART_SESSIONS,
+                    currentNonce,
+                    bundlerUrl,
+                    paymasterRoute,
+                    sessionInfo
+                );
+                // Wait for each UserOp to be mined before sending the next one
+                const receipt = await waitForUserOp(opHash, 90000, bundlerUrl);
+                const explorerUrl = localChain.explorerUrl;
+                let txUrl = `${explorerUrl}/search?f=0&q=${opHash}`;
+                if (receipt?.receipt?.transactionHash) txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
+                opsResults.push({ iteration: i + 1, opHash, txUrl, tags: operationTags });
+            } catch (err) {
+                console.error(`[Chat] Operation ${i + 1} failed.`);
+                // Partial success is still a result the client must not blindly retry.
+                return result(opsResults.length > 0 ? 207 : 500, { ...toPublicError(err), opsResults });
+            }
+        }
+
+        const routeTag = paymasterRoute?.route === 'A' ? ' via custom token paymaster' : ' via native ETH';
+        return result(200, {
+            reply: `I have initiated ${repeatCount} operation(s) on your behalf${routeTag}. ${gasNote}`.trim(),
+            ops: opsResults
+        });
+    });
+}
 
 /** Approved recipients as a short sentence for tool descriptions (the model must pick one of them). */
 function describeRecipients(recipients) {

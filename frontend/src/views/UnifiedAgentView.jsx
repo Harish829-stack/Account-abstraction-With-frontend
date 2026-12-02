@@ -312,6 +312,48 @@ function CreateAssistantStep({ onCreate, isCreating }) {
 }
 
 /* ---------- 3. workspace ---------- */
+/** Confirmation card: the server's own summary and simulated balance changes, never the model's wording. */
+function PendingActionCard({ action, onResolve }) {
+  // Expiry is tracked with a timer (rendering must stay pure).
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!action.expiresAt) return undefined;
+    const remaining = new Date(action.expiresAt).getTime() - new Date().getTime();
+    const timer = setTimeout(() => setExpired(true), Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [action.expiresAt]);
+  const status = action.status || (expired ? "expired" : "pending");
+  const busy = status === "confirming" || status === "cancelling";
+  return (
+    <div className="op" style={{ flexDirection: "column", alignItems: "stretch", gap: "6px" }}>
+      <strong>{action.summary}</strong>
+      {action.recipient && (
+        <span style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: "12px" }}>To {action.recipient}</span>
+      )}
+      {action.simulation?.changes?.length > 0 ? (
+        <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "12.5px" }}>
+          {action.simulation.changes.map((c) => <li key={`${c.holder}-${c.asset}`}>{c.text}</li>)}
+        </ul>
+      ) : (
+        <span className="label__muted" style={{ fontSize: "12.5px" }}>Balance changes could not be simulated on this network.</span>
+      )}
+      {action.reasons?.length > 0 && (
+        <span className="label__muted" style={{ fontSize: "12.5px" }}>Needs approval: {action.reasons.join("; ")}.</span>
+      )}
+      {status === "pending" ? (
+        <div style={{ display: "flex", gap: "8px" }}>
+          <button className="new-btn new-btn-mint" disabled={busy} onClick={() => onResolve?.(action.id, "confirm")}>Confirm</button>
+          <button className="new-btn new-btn-ghost" disabled={busy} onClick={() => onResolve?.(action.id, "cancel")}>Cancel</button>
+        </div>
+      ) : (
+        <span className="label__muted" style={{ fontSize: "12.5px" }}>
+          {{ confirming: "Sending…", cancelling: "Cancelling…", confirmed: "Confirmed", cancelled: "Cancelled", failed: "Not completed", expired: "Expired" }[status]}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function AgentWorkspace({
   agents,
   activeAgent,
@@ -321,6 +363,7 @@ function AgentWorkspace({
   maxAmount,
   messages,
   sendMessage,
+  onResolvePendingAction,
   isChatLoading,
   onNewAgent,
   onSyncAgents,
@@ -484,6 +527,9 @@ function AgentWorkspace({
               <span className="avatar avatar--bot"><BotIcon size={15} /></span>
               <div className="stack">
                 <div className="bubble markdown-body"><SafeMarkdown>{m.content}</SafeMarkdown></div>
+                {m.pendingAction && (
+                  <PendingActionCard action={m.pendingAction} onResolve={onResolvePendingAction} />
+                )}
                 {m.ops?.map((op) => (
                   <div className="op" key={op.iteration}>
                     <span className="op__check"><CheckCircle size={15} /></span>
@@ -543,6 +589,7 @@ export default function UnifiedAgentView() {
         setActiveAgentAddress,
         messages: chatbotMessages,
         sendMessage: sendChatbotMessage,
+        resolvePendingAction,
         createSessionAgent,
         authorizeAgent,
         deleteAgent,
@@ -1044,6 +1091,7 @@ export default function UnifiedAgentView() {
                                 maxAmount={workspaceLimit}
                                 messages={messages}
                                 sendMessage={sendMessage}
+                                onResolvePendingAction={resolvePendingAction}
                                 isChatLoading={isChatLoading}
                                 onNewAgent={handleNewAgent}
                                 onSyncAgents={handleSyncAgents}
