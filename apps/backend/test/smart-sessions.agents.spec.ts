@@ -8,6 +8,7 @@ import { AgentsService } from "../src/agents/agents.service";
 import { AuthRepository } from "../src/auth/auth.repository";
 import { jsonRpcCall } from "../src/common/json-rpc";
 import { assertCanonicalContracts, isPermissionEnabled } from "../src/agents/smart-sessions";
+import { memoryControls } from "./helpers/memory-controls";
 
 jest.mock("../src/common/json-rpc", () => ({ jsonRpcCall: jest.fn() }));
 jest.mock("../src/agents/smart-sessions", () => ({
@@ -65,7 +66,7 @@ describe("Smart Sessions agents", () => {
     signing = new AgentSigningService(repo as AgentsRepository, {
       findChain: jest.fn(async () => chain),
       findSharedContract: jest.fn(async (key: string) => key === "ENTRY_POINT" ? { address: ss.ADDRESSES.ENTRY_POINT_V07 } : null)
-    } as unknown as AuthRepository, keys);
+    } as unknown as AuthRepository, keys, memoryControls());
     rpc.mockReset(); canonical.mockReset(); enabled.mockReset();
   });
   afterEach(() => {

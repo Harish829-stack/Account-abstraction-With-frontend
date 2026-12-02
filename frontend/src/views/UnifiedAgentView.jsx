@@ -13,6 +13,7 @@ import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
 import { useToast } from '../context/ToastContext';
 import { useConfirmDialog } from '../components/ConfirmDialog';
+import { getAgentPause, setAgentPause } from '../utils/backendApi';
 
 /* ---------- icons ---------- */
 const BotIcon = ({ size = 16 }) => (
@@ -372,6 +373,9 @@ function AgentWorkspace({
   isDeleting,
   onRevokeAll,
   isRevokingAll,
+  agentsPaused,
+  onTogglePause,
+  isTogglingPause,
   isFinancialContextRefreshing = false,
   financialContextUpdatedAt = null,
   financialContextError = "",
@@ -471,6 +475,17 @@ function AgentWorkspace({
             {isSyncing ? "Syncing..." : "Sync Agents"}
           </button>
           <button className="pill pill--action" type="button" onClick={onNewAgent} title="Create another agent">+ New Agent</button>
+          {activeAgentAddress && activeAgentAddress !== 'financial' && (
+            <button
+              className={agentsPaused ? "pill pill--action" : "pill pill--danger"}
+              type="button"
+              disabled={isTogglingPause}
+              onClick={onTogglePause}
+              title={agentsPaused ? "Let assistants sign again" : "Stop every assistant instantly (off-chain, no gas). Revoke removes them on-chain."}
+            >
+              {isTogglingPause ? "Saving..." : agentsPaused ? "Resume Assistants" : "Pause All Assistants"}
+            </button>
+          )}
           {activeAgentAddress && activeAgentAddress !== 'financial' && (
             <button
               className="pill pill--danger"
@@ -973,6 +988,32 @@ export default function UnifiedAgentView() {
         }
     };
 
+    // Off-chain kill switch for this account's assistants (the signing service refuses while paused).
+    const [agentsPaused, setAgentsPaused] = useState(false);
+    const [isTogglingPause, setIsTogglingPause] = useState(false);
+    useEffect(() => {
+        if (!smartAccountAddress || !chainId) return undefined;
+        let cancelled = false;
+        getAgentPause({ smartAccountAddress, chainId })
+            .then((status) => { if (!cancelled) setAgentsPaused(Boolean(status?.account?.paused || status?.platform?.paused)); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [smartAccountAddress, chainId]);
+    const handleTogglePause = async () => {
+        if (!smartAccountAddress || !chainId) return;
+        setIsTogglingPause(true);
+        try {
+            const next = !agentsPaused;
+            await setAgentPause({ smartAccountAddress, chainId, paused: next, reason: next ? "paused by owner" : undefined });
+            setAgentsPaused(next);
+            toast.success(next ? "All assistants are paused. Nothing will be signed until you resume." : "Assistants resumed.");
+        } catch (e) {
+            toast.error(getFriendlyErrorMessage(e, "Could not change the pause setting."));
+        } finally {
+            setIsTogglingPause(false);
+        }
+    };
+
     const handleRevokeAllAgents = async () => {
         const confirmed = await confirmAction({
             title: "Revoke all assistants?",
@@ -1088,6 +1129,9 @@ export default function UnifiedAgentView() {
                                 isDeleting={isDeleting}
                                 onRevokeAll={handleRevokeAllAgents}
                                 isRevokingAll={isRevokingAll}
+                                agentsPaused={agentsPaused}
+                                onTogglePause={handleTogglePause}
+                                isTogglingPause={isTogglingPause}
                                 isFinancialContextRefreshing={isFinancialContextRefreshing}
                                 financialContextUpdatedAt={financialContextUpdatedAt}
                                 financialContextError={financialContextError}

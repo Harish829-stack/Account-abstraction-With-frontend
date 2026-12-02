@@ -294,3 +294,40 @@ model PaymasterSponsorship {
   @@index([chainId, sender, createdAt])
   @@index([chainId, createdAt])
 }
+
+/// Off-chain emergency stops for agent signing. key = "platform" or "account:<chainId>:<address>".
+/// Checked by the signing service before every agent signature (on-chain revoke still needs the owner).
+model AgentKillSwitch {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique
+  paused    Boolean  @default(false)
+  reason    String?
+  /// "admin", "owner" or "auto" (anomaly detection)
+  source    String
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Append-only log of agent decisions: what was asked, what the policy decided and what was signed.
+/// Prompts are stored only as hashes.
+model AgentDecision {
+  id           Int      @id @default(autoincrement())
+  createdAt    DateTime @default(now())
+  chainId      Int
+  smartAccount String
+  agentAddress String?
+  /// "signer", "chatbot" or "financial-agent"
+  actor        String
+  event        String
+  reason       String?
+  userOpHash   String?
+  callDataHash String?
+  model        String?
+  promptHash   String?
+  details      Json?
+
+  @@index([chainId, smartAccount, createdAt])
+  @@index([chainId, smartAccount, event, createdAt])
+  @@index([event, createdAt])
+}

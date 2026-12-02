@@ -210,3 +210,15 @@ export async function syncAccountLedgerAndWait({ smartAccountAddress, chainId, a
     return syncAccountLedger({ smartAccountAddress, chainId, actionTag, txHash });
   }
 }
+
+/** Off-chain stop for all of an account's assistants (instant, no gas; the signing service refuses while paused). */
+export async function getAgentPause({ smartAccountAddress, chainId }) {
+  return request(`/agents/${smartAccountAddress}/pause?chainId=${Number(chainId)}`);
+}
+
+export async function setAgentPause({ smartAccountAddress, chainId, paused, reason }) {
+  return request(`/agents/${smartAccountAddress}/pause`, {
+    method: "POST",
+    body: JSON.stringify({ chainId: Number(chainId), paused, reason }),
+  });
+}

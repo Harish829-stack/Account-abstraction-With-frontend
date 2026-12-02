@@ -1,8 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { AbiCoder, Interface, getBytes, parseEther, parseUnits } from "ethers";
+import { BadRequestException, ForbiddenException, HttpException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import { AbiCoder, Interface, getBytes, keccak256, parseEther, parseUnits } from "ethers";
 import { AuthRepository } from "../auth/auth.repository";
 import { jsonRpcCall } from "../common/json-rpc";
 import { AgentKeysService } from "./agent-keys.service";
+import { AgentControlsService, AgentsPausedException } from "./agent-controls.service";
 import { AgentsRepository } from "./agents.repository";
 import { isPermissionEnabled, readSmartSessionRecord, ss } from "./smart-sessions";
 
@@ -143,10 +144,32 @@ export class AgentSigningService {
   constructor(
     private readonly agents: AgentsRepository,
     private readonly repository: AuthRepository,
-    private readonly keys: AgentKeysService
+    private readonly keys: AgentKeysService,
+    private readonly controls: AgentControlsService
   ) {}
 
+  /**
+   * Kill switches first, then every policy check; each allow/deny is written to the decision log, and repeated
+   * denials or unusual signing volume pause the account's agents automatically.
+   */
   async sign(accountAddress: string, agentAddress: string, chainId: number, input: Record<string, unknown>) {
+    await this.controls.assertActive(chainId, accountAddress);
+    const callDataHash = typeof input.callData === "string" && /^0x([0-9a-fA-F]{2})*$/.test(input.callData) ? keccak256(input.callData) : null;
+    const base = { chainId, smartAccount: accountAddress, agentAddress, actor: "signer" as const, callDataHash };
+    try {
+      const { signature, userOpHash } = await this.signChecked(accountAddress, agentAddress, chainId, input);
+      await this.controls.record({ ...base, event: "SIGN_ALLOWED", userOpHash });
+      return { signature };
+    } catch (error) {
+      if (error instanceof HttpException && !(error instanceof AgentsPausedException) && [400, 403].includes(error.getStatus())) {
+        await this.controls.record({ ...base, event: "SIGN_DENIED", reason: error.message.slice(0, 300) });
+        await this.controls.checkAnomalies(chainId, accountAddress);
+      }
+      throw error;
+    }
+  }
+
+  private async signChecked(accountAddress: string, agentAddress: string, chainId: number, input: Record<string, unknown>) {
     const account = await this.agents.findSmartAccount(accountAddress, chainId);
     const agent = account && await this.agents.findAgent(account.id, agentAddress);
     const now = Math.floor(Date.now() / 1000);
@@ -193,10 +216,13 @@ export class AgentSigningService {
     if (!await isPermissionEnabled(chain.rpcUrl, session.permissionId, accountAddress)) {
       throw new ForbiddenException("Agent is not active on-chain");
     }
+    // Unusual volume (AGENT_MAX_SIGNATURES_PER_HOUR) pauses the account before this signature is produced.
+    const paused = await this.controls.checkAnomalies(chainId, accountAddress);
+    if (paused) throw new AgentsPausedException("account", paused);
     const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
     const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
     // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
-    return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)) };
+    return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)), userOpHash: hash };
   }
 
   private async userOpHash(rpcUrl: string, entryPoint: string, input: Record<string, unknown>): Promise<string> {

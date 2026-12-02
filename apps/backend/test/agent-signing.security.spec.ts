@@ -6,6 +6,7 @@ import { AgentKeysService } from "../src/agents/agent-keys.service";
 import { AgentsRepository } from "../src/agents/agents.repository";
 import { AuthRepository } from "../src/auth/auth.repository";
 import { jsonRpcCall } from "../src/common/json-rpc";
+import { memoryControls } from "./helpers/memory-controls";
 
 jest.mock("../src/common/json-rpc", () => ({ jsonRpcCall: jest.fn() }));
 const rpc = jest.mocked(jsonRpcCall);
@@ -37,7 +38,7 @@ describe("backend-only agent signing (Nexus 1.3.3, SmartSessions only)", () => {
     } as unknown as AgentsRepository, {
       findChain: jest.fn().mockResolvedValue({ isActive: true, viewOnly: false, rpcUrl: "http://test-rpc", contracts: [] }),
       findSharedContract
-    } as unknown as AuthRepository, keys);
+    } as unknown as AuthRepository, keys, memoryControls());
     op = {
       sender: ACCOUNT, nonce: toBeHex(ss.smartSessionsNonceKey() << 64n), initCode: "0x",
       callData: abi.encodeFunctionData("execute", [`0x${"00".repeat(32)}`, `${RECIPIENT}${"1".padStart(64, "0")}`]),

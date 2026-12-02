@@ -201,6 +201,31 @@ async function agentStoreRequest(method, path, data) {
     return res.data;
 }
 
+/**
+ * Reports an agent decision to the backend's decision log (best effort, never blocks the user). Prompts are sent only
+ * as a SHA-256 hash; amounts and recipients come from the server-built preview, not from model text.
+ */
+function reportDecision({ chainId, smartAccountAddress, agentAddress, event, reason, callData, promptHash, details }) {
+    const body = {
+        chainId, event, actor: 'chatbot', reason: reason ? String(reason).slice(0, 300) : undefined,
+        callDataHash: callData ? ethers.keccak256(callData) : undefined, promptHash, model: MODEL_ID, details
+    };
+    agentStoreRequest('post', `/agents/internal/${encodeURIComponent(smartAccountAddress)}/${encodeURIComponent(agentAddress)}/decisions`, body)
+        .catch(() => console.warn('[Audit] decision report failed'));
+}
+const hashPrompt = (...parts) => '0x' + require('crypto').createHash('sha256').update(parts.join('\u0000')).digest('hex');
+const MODEL_ID = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+
+/** The owner's (or the platform's) off-chain pause, checked before the model is even called. */
+async function readPause(smartAccountAddress, chainId) {
+    try {
+        const status = await agentStoreRequest('get', `/agents/${encodeURIComponent(smartAccountAddress)}/pause?chainId=${Number(chainId)}`);
+        if (status?.platform?.paused) return 'Assistants are paused for everyone right now.';
+        if (status?.account?.paused) return 'Assistants are paused for this account. Resume them in the assistant settings.';
+    } catch { /* the signing service enforces the switches anyway */ }
+    return null;
+}
+
 async function listStoredAgents(smartAccountAddress, chainId) {
     const stored = await agentStoreRequest(
         'get',
@@ -479,6 +504,9 @@ app.post('/api/chat', async (req, res) => {
     const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress });
     if (loaded.error) return reply(loaded.error.status, loaded.error.body);
     const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
+    const pausedMessage = await readPause(smartAccountAddress, requestedChainId);
+    if (pausedMessage) return res.status(403).json({ code: 'AGENTS_PAUSED', error: pausedMessage });
+    const decision = (event, extra = {}) => reportDecision({ chainId: requestedChainId, smartAccountAddress, agentAddress: config.agentAddress, event, ...extra });
 
     try {
         // 1. Setup tools based on scope
@@ -501,7 +529,7 @@ app.post('/api/chat', async (req, res) => {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: message }
             ],
-            model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+            model: MODEL_ID,
             tools,
             tool_choice: 'auto'
         });
@@ -514,11 +542,14 @@ app.post('/api/chat', async (req, res) => {
 
         // 3. Process Tool Call & Validate. Everything the model returned is untrusted input.
         // One action per message: several tool calls would otherwise run (or be dropped) without the user seeing each.
+        const promptHash = hashPrompt(MODEL_ID, systemPrompt, message);
         if (responseMessage.tool_calls.length > 1) {
+            decision('REFUSED', { reason: 'more than one tool call', promptHash });
             return res.json({ reply: 'I can do one action per message. Please ask for each action separately.', ops: [] });
         }
         const toolCall = responseMessage.tool_calls[0];
         if (!isToolAllowed(config.scope, toolCall.function?.name)) {
+            decision('REFUSED', { reason: `tool not allowed: ${String(toolCall.function?.name).slice(0, 40)}`, promptHash });
             return res.status(400).json({ code: 'ACTION_NOT_ALLOWED', error: 'This assistant is not authorized for that action.' });
         }
         let args;
@@ -536,6 +567,7 @@ app.post('/api/chat', async (req, res) => {
                 smartAccountAddress, localChain, activeChainInfo, config, provider: chainProvider
             });
         } catch (validationError) {
+            decision('REFUSED', { reason: validationError.message, promptHash, details: { tool: toolCall.function.name } });
             return res.json({ reply: `Rejected: ${validationError.message}.`, ops: [] });
         }
         const toolName = toolCall.function.name;
@@ -551,6 +583,10 @@ app.post('/api/chat', async (req, res) => {
         }
         const simulation = await simulateExecution({ provider: chainProvider, account: smartAccountAddress, callData,
             entryPoint: smartSessions.ADDRESSES.ENTRY_POINT_V07, expected: intent.expected, repeat: repeatCount });
+        if (simulation.reverted || simulation.mismatches?.length) {
+            decision('SIMULATION_FAILED', { reason: simulation.reason || 'balance changes did not match the request', callData, promptHash,
+                details: { tool: toolName, mode: simulation.mode, summary: intent.text } });
+        }
         if (simulation.reverted) {
             return reply(200, { reply: `I checked this first and it would fail: ${simulation.reason}. Nothing was sent.`, ops: [], preview: publicPreview(intent, simulation) });
         }
@@ -566,6 +602,8 @@ app.post('/api/chat', async (req, res) => {
                 userAddress: String(req.auth.address).toLowerCase(), smartAccountAddress: smartAccountAddress.toLowerCase(), chainId: requestedChainId,
                 agentAddress: config.agentAddress.toLowerCase(), toolName, callData, repeatCount, recipient: intent.recipient
             });
+            decision('CONFIRM_REQUIRED', { reason: tier.reasons.join('; '), callData, promptHash,
+                details: { tool: toolName, summary: intent.text, actionId: pending.id, simulation: simulation.mode } });
             return reply(200, {
                 reply: `Please confirm: ${intent.text}. I need your approval because ${tier.reasons.join('; ')}.`,
                 ops: [],
@@ -574,6 +612,8 @@ app.post('/api/chat', async (req, res) => {
         }
         const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags });
         if (outcome.status < 300 && intent.recipient) await kv.sadd(recipientsKey, intent.recipient.toLowerCase());
+        decision('AUTO_EXECUTE', { reason: outcome.status < 300 ? 'within automatic-approval limits' : `failed with ${outcome.status}`, callData, promptHash,
+            details: { tool: toolName, summary: intent.text, opHashes: (outcome.body?.ops || []).map((o) => o.opHash) } });
         return reply(outcome.status, { ...outcome.body, preview });
     } catch (error) {
         console.error('[Chat] Request failed.');
@@ -627,6 +667,9 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
             await idem.abandon();
             return res.status(409).json(outcome.body);
         }
+        reportDecision({ chainId: requestedChainId, smartAccountAddress, agentAddress: action.agentAddress, event: 'CONFIRMED',
+            reason: outcome.status < 300 ? 'confirmed by the owner' : `failed with ${outcome.status}`, callData: action.callData,
+            details: { tool: action.toolName, summary: intent.text, actionId: action.id, opHashes: (outcome.body?.ops || []).map((o) => o.opHash) } });
         if (outcome.status < 300 && intent.recipient) {
             await kv.sadd(`paid-recipients:${requestedChainId}:${smartAccountAddress.toLowerCase()}:${action.agentAddress}`, intent.recipient.toLowerCase());
         }
@@ -640,7 +683,13 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
 app.post('/api/chat/actions/:id/cancel', async (req, res) => {
     const { smartAccountAddress, chainId } = req.body || {};
     if (!normalizeAddress(smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
-    const result = await pendingActions.cancel(req.params.id, { userAddress: req.auth.address, smartAccountAddress, chainId: Number(chainId || defaultChainId) });
+    const owner = { userAddress: req.auth.address, smartAccountAddress, chainId: Number(chainId || defaultChainId) };
+    const claimed = await pendingActions.claim(req.params.id, owner);
+    if (claimed.action) {
+        reportDecision({ chainId: owner.chainId, smartAccountAddress, agentAddress: claimed.action.agentAddress, event: 'CANCELLED',
+            reason: 'cancelled by the owner', callData: claimed.action.callData, details: { tool: claimed.action.toolName, actionId: claimed.action.id } });
+    }
+    const result = claimed.action ? { cancelled: true } : claimed;
     if (result.error && result.error !== 'NOT_FOUND' && result.error !== 'EXPIRED') {
         const [status, error] = PENDING_ERRORS[result.error];
         return res.status(status).json({ code: result.error, error });
