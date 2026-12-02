@@ -18,7 +18,7 @@ export interface ParamRuleInput { condition: number; offset: bigint; ref: bigint
 export declare const ADDRESSES: Readonly<{
   ENTRY_POINT_V07: string; SMART_SESSIONS: string; OWNABLE_VALIDATOR: string; SUDO_POLICY: string;
   UNI_ACTION_POLICY: string; SPENDING_LIMITS_POLICY: string; TIME_FRAME_POLICY: string;
-  USAGE_LIMIT_POLICY: string; VALUE_LIMIT_POLICY: string;
+  USAGE_LIMIT_POLICY: string; VALUE_LIMIT_POLICY: string; RECIPIENT_ALLOWLIST_POLICY: string;
 }>;
 export declare const DEPLOYED_ON: Readonly<Record<number, string>>;
 export declare const MODULE_TYPE_VALIDATOR: bigint;
@@ -32,6 +32,7 @@ export declare const policies: {
   usageLimit(limit: bigint): PolicyData;
   timeFrame(p: { validUntil: number; validAfter?: number }): PolicyData;
   spendingLimits(limits: { token: string; limit: bigint }[]): PolicyData;
+  recipientAllowlist(recipients: string[]): PolicyData;
   uniAction(cfg: { valueLimitPerUse?: bigint; rules: ParamRuleInput[] }): PolicyData;
 };
 export declare function arg(n: number): bigint;
@@ -60,7 +61,7 @@ export type AgentScope = 'native' | 'erc20' | 'uniswap';
 export interface CompiledScopeSession {
   session: Session;
   permissionId: Hex;
-  summary: { scope: AgentScope; perTx: string; budget: string; nativeBudget: string; maxUses: number; validAfter: number; validUntil: number };
+  summary: { scope: AgentScope; perTx: string; budget: string; nativeBudget: string; maxUses: number; validAfter: number; validUntil: number; recipients: string[]; requiresProjectPolicy: boolean };
 }
 export declare function compileScopeSession(p: {
   scope: AgentScope; account: string; agent: string; salt: Hex; maxAmount: string;
@@ -69,7 +70,7 @@ export declare function compileScopeSession(p: {
   contracts?: { usdcToken?: string; aavePool?: string; uniswapRouter?: string; wethToken?: string };
 }): CompiledScopeSession;
 export declare const SCOPE_SELECTORS: Readonly<{ transfer: Hex; approve: Hex; deposit: Hex; swapExactETHForTokens: Hex }>;
-export declare const SCOPE_DEFAULTS: Readonly<{ budgetMultiplier: bigint; maxUses: number; maxNativeRecipients: number; usdcDecimals: number }>;
+export declare const SCOPE_DEFAULTS: Readonly<{ budgetMultiplier: bigint; maxUses: number; maxNativeRecipients: number; maxErc20Recipients: number; usdcDecimals: number }>;
 
 // ---------- Nexus 1.3.3 accounts (./nexus.js) ----------
 export interface NexusAddresses {

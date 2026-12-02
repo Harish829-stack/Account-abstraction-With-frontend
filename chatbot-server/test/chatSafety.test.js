@@ -64,3 +64,12 @@ test('one provider per RPC URL, and only http(s)', () => {
     assert.equal(providerFor('http://127.0.0.1:1', 1), providerFor('http://127.0.0.1:1', 1));
     assert.throws(() => providerFor('wss://example', 1));
 });
+
+test('requireGrantedRecipient accepts only approved recipients (case-insensitive)', () => {
+    const { requireGrantedRecipient } = require('../chatSafety');
+    const alice = '0x000000000000000000000000000000000000A11C';
+    assert.equal(requireGrantedRecipient(alice, [alice.toLowerCase()]), alice);
+    assert.throws(() => requireGrantedRecipient(alice, ['0x0000000000000000000000000000000000000B0B']), /not on this assistant's approved list/);
+    assert.throws(() => requireGrantedRecipient(alice, []), /no approved recipients/);
+    assert.throws(() => requireGrantedRecipient(alice, undefined), /no approved recipients/);
+});

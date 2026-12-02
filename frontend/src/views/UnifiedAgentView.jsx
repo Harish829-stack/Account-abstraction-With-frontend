@@ -130,7 +130,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
   const [scopesConfig, setScopesConfig] = useState({
     native: { enabled: false, limit: "0.01", recipients: "" },
     uniswap: { enabled: true, limit: "0.01" },
-    erc20: { enabled: false, limit: "10" }
+    erc20: { enabled: false, limit: "10", recipients: "" }
   });
   const [validityDays, setValidityDays] = useState(DEFAULT_AGENT_VALIDITY_DAYS);
 
@@ -148,8 +148,8 @@ function CreateAssistantStep({ onCreate, isCreating }) {
     }));
   };
 
-  const handleRecipientsChange = (val) => {
-    setScopesConfig(prev => ({ ...prev, native: { ...prev.native, recipients: val } }));
+  const handleRecipientsChange = (id, val) => {
+    setScopesConfig(prev => ({ ...prev, [id]: { ...prev[id], recipients: val } }));
   };
 
   const hasAnySelected = Object.values(scopesConfig).some(c => c.enabled);
@@ -258,7 +258,23 @@ function CreateAssistantStep({ onCreate, isCreating }) {
             className="field__input"
             rows={2}
             value={scopesConfig.native.recipients}
-            onChange={(e) => handleRecipientsChange(e.target.value)}
+            onChange={(e) => handleRecipientsChange('native', e.target.value)}
+            placeholder="0xabc..., 0xdef..."
+            style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: '12.5px' }}
+          />
+        </div>
+      )}
+
+      {scopesConfig.erc20.enabled && (
+        <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
+          <p className="label" style={{ margin: '0 0 6px' }}>
+            Allowed USDC recipients <span className="label__muted">(enforced on-chain; up to 10, comma-separated; leave empty to allow only Aave deposits)</span>
+          </p>
+          <textarea
+            className="field__input"
+            rows={2}
+            value={scopesConfig.erc20.recipients}
+            onChange={(e) => handleRecipientsChange('erc20', e.target.value)}
             placeholder="0xabc..., 0xdef..."
             style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: '12.5px' }}
           />
@@ -759,6 +775,8 @@ export default function UnifiedAgentView() {
         if (selectedScopes.length === 0) return;
 
         const recipients = parseRecipients(scopesConfig.native?.recipients);
+        const usdcRecipients = parseRecipients(scopesConfig.erc20?.recipients);
+        const sameAddressTwice = (list) => new Set(list.map((r) => r.toLowerCase())).size !== list.length;
         if (scopesConfig.native?.enabled) {
             if (recipients.length === 0 || recipients.length > 10 || !recipients.every((r) => ethers.isAddress(r))) {
                 toast.error("Add 1–10 valid recipient addresses for ETH transfers.");
@@ -766,6 +784,24 @@ export default function UnifiedAgentView() {
             }
             if (recipients.some((r) => r.toLowerCase() === smartAccountAddress.toLowerCase())) {
                 toast.error("Your smart account cannot be an ETH transfer recipient.");
+                return;
+            }
+            if (sameAddressTwice(recipients)) {
+                toast.error("Each ETH recipient can be listed only once.");
+                return;
+            }
+        }
+        if (scopesConfig.erc20?.enabled) {
+            if (usdcRecipients.length > 10 || !usdcRecipients.every((r) => ethers.isAddress(r))) {
+                toast.error("Add up to 10 valid USDC recipient addresses, or leave the list empty for Aave deposits only.");
+                return;
+            }
+            if (usdcRecipients.some((r) => r.toLowerCase() === smartAccountAddress.toLowerCase() || r === ethers.ZeroAddress)) {
+                toast.error("Your smart account and the zero address cannot be USDC recipients.");
+                return;
+            }
+            if (sameAddressTwice(usdcRecipients)) {
+                toast.error("Each USDC recipient can be listed only once.");
                 return;
             }
         }
@@ -780,7 +816,7 @@ export default function UnifiedAgentView() {
             for (const scope of selectedScopes) {
                 const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, `${scope.name} Assistant`, {
                     validUntil,
-                    recipients: scope.id === 'native' ? recipients : undefined
+                    recipients: scope.id === 'native' ? recipients : scope.id === 'erc20' ? usdcRecipients : undefined
                 });
                 if (!isSmartSessionAgent(agent) || !agent.enableCall?.data) {
                     throw new Error("The signing service did not return a Smart Sessions grant.");

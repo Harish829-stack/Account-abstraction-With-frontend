@@ -1,7 +1,11 @@
 import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import { Interface, keccak256 } from "ethers";
 import * as ss from "@aa/smart-sessions";
-import { contracts as CANONICAL } from "@aa/smart-sessions/canonical-deployments.json";
+import { contracts as SMART_SESSIONS_CANONICAL } from "@aa/smart-sessions/canonical-deployments.json";
+import { contracts as PROJECT_POLICIES } from "@aa/smart-sessions/project-deployments.json";
+
+/** Canonical SmartSessions contracts plus the project's own policies (same CREATE2 factory, verified the same way). */
+const CANONICAL = [...SMART_SESSIONS_CANONICAL, ...PROJECT_POLICIES];
 import { jsonRpcCall } from "../common/json-rpc";
 
 export const SMART_SESSIONS_VALIDATOR = "smart-sessions";
@@ -14,6 +18,8 @@ export interface SmartSessionRecord {
   summary: {
     scope: string; perTx: string; budget: string; nativeBudget: string;
     maxUses: number; validAfter: number; validUntil: number;
+    /** Granted recipients (native ETH or ERC-20 transfers). Older rows may lack it. */
+    recipients?: string[]; requiresProjectPolicy?: boolean;
   };
   recipients?: string[];
 }

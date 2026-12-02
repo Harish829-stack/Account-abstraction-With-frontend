@@ -37,6 +37,19 @@ function parseRecipient(value, smartAccountAddress) {
     return address;
 }
 
+/**
+ * The recipient must be one the owner granted when enabling the session (the same list is enforced on-chain and by
+ * the signing service). Checking here gives the user a clear answer instead of a signing refusal.
+ */
+function requireGrantedRecipient(address, granted) {
+    const list = Array.isArray(granted) ? granted : [];
+    if (list.length === 0) throw new Error('this assistant has no approved recipients for transfers; create one with the recipients you want to pay');
+    if (!list.some((r) => typeof r === 'string' && r.toLowerCase() === String(address).toLowerCase())) {
+        throw new Error('that recipient is not on this assistant\'s approved list');
+    }
+    return address;
+}
+
 /** Minimum acceptable output after slippage, in basis points (100 = 1%). */
 function minOutAfterSlippage(expectedOut, slippageBps) {
     const bps = BigInt(Math.max(0, Math.min(5000, Math.floor(Number(slippageBps)))));
@@ -112,5 +125,6 @@ module.exports = {
     minOutAfterSlippage,
     parsePositiveAmount,
     parseRecipient,
+    requireGrantedRecipient,
     parseRepeat
 };

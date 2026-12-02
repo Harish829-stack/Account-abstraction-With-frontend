@@ -38,20 +38,25 @@ export function assertAgentExecution(
   account: string,
   scope: string,
   maxAmount: string,
-  contracts: Record<string, string>
+  contracts: Record<string, string>,
+  recipients: readonly string[] = []
 ): void {
   try {
     const calls = decodeExecution(callData);
     const same = (left: string, right?: string) => Boolean(right) && left.toLowerCase() === right?.toLowerCase();
+    // Recipients the owner granted when enabling the session. ERC-20 transfers need an explicit list: agents created
+    // before recipient lists existed (on-chain "any recipient") can no longer transfer, only supply to Aave.
+    const granted = (address: string) => recipients.some((r) => same(address, r));
     if (scope === "native" && calls.length === 1) {
       const call = calls[0];
-      if (call.data === "0x" && !same(call.target, account) && call.value > 0n && call.value <= parseEther(maxAmount)) return;
+      if (call.data === "0x" && !same(call.target, account) && call.value > 0n && call.value <= parseEther(maxAmount)
+        && (recipients.length === 0 || granted(call.target))) return;
     }
     if (scope === "erc20") {
       const limit = parseUnits(maxAmount, 6);
       if (calls.length === 1 && calls[0].value === 0n && same(calls[0].target, contracts.usdcToken)) {
         const [recipient, amount] = TOKEN.decodeFunctionData("transfer", calls[0].data);
-        if (!same(recipient, account) && amount > 0n && amount <= limit) return;
+        if (!same(recipient, account) && granted(recipient) && amount > 0n && amount <= limit) return;
       }
       if (calls.length === 2 && calls.every((call) => call.value === 0n)
         && same(calls[0].target, contracts.usdcToken) && same(calls[1].target, contracts.aavePool)) {
@@ -167,7 +172,8 @@ export class AgentSigningService {
     }
     const contracts = Object.fromEntries(chain.contracts.map((contract) => [contract.key, contract.address]));
     assertAgentGas(input, chainId, contracts.paymaster);
-    assertAgentExecution(String(input.callData), accountAddress, agent.scope, agent.maxAmount || "0", contracts);
+    assertAgentExecution(String(input.callData), accountAddress, agent.scope, agent.maxAmount || "0", contracts,
+      session.summary.recipients ?? session.recipients ?? []);
     // Mirror of the on-chain allowlist: fail here with a clear reason instead of an AA23 revert.
     const problems = ss.checkCallsAgainstSession(session.session,
       decodeExecution(String(input.callData)).map((c) => ({ to: c.target, value: c.value, data: c.data })), accountAddress);

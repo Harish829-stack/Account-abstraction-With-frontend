@@ -105,7 +105,7 @@ test('compileScopeSession: native needs recipients and gets a session-wide ETH b
 
 test('compileScopeSession: erc20 has no ETH budget (UniAction valueLimitPerUse = 0 instead)', () => {
   const c = ss.compileScopeSession({ account, agent, salt, validUntil: 2_000_000_000, scope: 'erc20', maxAmount: '50',
-    contracts: { usdcToken: token, aavePool: '0x2222222222222222222222222222222222222222' } });
+    recipients: [recipient], contracts: { usdcToken: token, aavePool: '0x2222222222222222222222222222222222222222' } });
   assert.ok(!c.session.userOpPolicies.some((p) => p.policy === ss.ADDRESSES.VALUE_LIMIT_POLICY));
   assert.deepEqual(c.session.actions.map((a) => a.actionTargetSelector), [ss.SCOPE_SELECTORS.transfer, ss.SCOPE_SELECTORS.approve, ss.SCOPE_SELECTORS.deposit]);
   assert.throws(() => ss.compileScopeSession({ account, agent, salt, validUntil: 2_000_000_000, scope: 'erc20', maxAmount: '50' }), /usdcToken/);
@@ -114,4 +114,33 @@ test('compileScopeSession: erc20 has no ETH budget (UniAction valueLimitPerUse =
 test('zero-valued limits are refused (the policies reject 0 at enable time)', () => {
   assert.throws(() => ss.policies.valueLimit(0n), /> 0/);
   assert.throws(() => ss.policies.usageLimit(0n), /> 0/);
+});
+
+test('erc20 scope: recipients decide which transfer policies are attached', () => {
+  const contracts = { usdcToken: token, aavePool: '0x2222222222222222222222222222222222222222' };
+  const common = { scope: 'erc20', account, agent, salt, maxAmount: '10', validUntil: 2_000_000_000, contracts };
+  const transferActions = (c) => c.session.actions.filter((a) => a.actionTargetSelector === ss.SCOPE_SELECTORS.transfer);
+  const none = ss.compileScopeSession(common);
+  assert.equal(transferActions(none).length, 0, 'no recipients => no transfer action (Aave only)');
+  assert.deepEqual(none.summary.recipients, []);
+  const one = ss.compileScopeSession({ ...common, recipients: [recipient] });
+  assert.equal(transferActions(one).length, 1);
+  assert.ok(!transferActions(one)[0].actionPolicies.some((p) => p.policy === ss.ADDRESSES.RECIPIENT_ALLOWLIST_POLICY), 'one recipient is pinned by UniAction alone');
+  assert.equal(one.summary.requiresProjectPolicy, false);
+  const two = ss.compileScopeSession({ ...common, recipients: [recipient, '0x000000000000000000000000000000000000A11C'] });
+  const policy = transferActions(two)[0].actionPolicies.find((p) => p.policy === ss.ADDRESSES.RECIPIENT_ALLOWLIST_POLICY);
+  assert.ok(policy, 'several recipients use RecipientAllowlistPolicy');
+  assert.equal(two.summary.requiresProjectPolicy, true);
+  const { AbiCoder } = require('ethers');
+  assert.deepEqual([...AbiCoder.defaultAbiCoder().decode(['address[]'], policy.initData)[0]], [recipient, require('ethers').getAddress('0x000000000000000000000000000000000000a11c')]);
+  assert.throws(() => ss.compileScopeSession({ ...common, recipients: [account] }), /account cannot be a recipient/);
+  assert.throws(() => ss.compileScopeSession({ ...common, recipients: [recipient, recipient.toLowerCase()] }), /duplicate/);
+  assert.throws(() => ss.compileScopeSession({ ...common, recipients: Array.from({ length: 11 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0')) }), /at most 10/);
+});
+
+test('project policy address is the CREATE2 address of its init code', () => {
+  const { ethers } = require('ethers');
+  const doc = require('../project-deployments.json');
+  for (const c of doc.contracts) assert.equal(ethers.getCreate2Address(doc.factory, c.salt, ethers.keccak256(c.initCode)), c.address);
+  assert.equal(ss.ADDRESSES.RECIPIENT_ALLOWLIST_POLICY, doc.contracts[0].address);
 });

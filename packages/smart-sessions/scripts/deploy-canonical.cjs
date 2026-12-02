@@ -3,10 +3,11 @@
 // (CREATE2, permissionless). Only deploys what is missing; verifies runtime code of what exists.
 //   - SmartSessions v1 + policies   → canonical-deployments.json (Safe Singleton Factory 0x914d…43d7)
 //   - Biconomy Nexus 1.3.3 stack    → nexus-deployments.json     (deterministic deployer 0x4e59…956C)
+//   - Project policies               → project-deployments.json   (Safe Singleton Factory; RecipientAllowlistPolicy)
 //
 //   RPC_URL=... DEPLOYER_KEY=... node packages/smart-sessions/scripts/deploy-canonical.cjs [--dry-run]
 const { ethers } = require('ethers');
-const SETS = [require('../canonical-deployments.json'), require('../nexus-deployments.json')];
+const SETS = [require('../canonical-deployments.json'), require('../nexus-deployments.json'), require('../project-deployments.json')];
 
 async function main() {
   const dry = process.argv.includes('--dry-run');

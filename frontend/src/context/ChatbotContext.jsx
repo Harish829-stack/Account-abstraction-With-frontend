@@ -180,7 +180,7 @@ export const ChatbotProvider = ({ children }) => {
     /**
      * Smart Sessions agent: the backend generates the key and compiles the scope into an on-chain
      * session. Returns the full agent, including `enableCall` (to be executed by the owner) and
-     * `permissionId`. extra: { validUntil, budget?, maxUses?, recipients? (native scope) }.
+     * `permissionId`. extra: { validUntil, budget?, maxUses?, recipients? (native: required; erc20: optional, none = Aave only) }.
      */
     const createSessionAgent = async (scope, maxAmount, name = "", extra = {}) => {
         const res = await axios.post(`${CHATBOT_API_URL}/api/agent/generate`, {

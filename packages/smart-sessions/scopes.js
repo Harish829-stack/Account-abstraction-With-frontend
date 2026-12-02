@@ -9,7 +9,7 @@
 // Per-transaction native caps for plain ETH transfers cannot be expressed on-chain
 // (UniAction needs calldata); the backend keeps checking them off-chain.
 
-const { getAddress, parseEther, parseUnits, Interface } = require('ethers');
+const { getAddress, parseEther, parseUnits, Interface, ZeroAddress: ZERO_ADDRESS } = require('ethers');
 const core = require('./index.js');
 const { policies, ParamCondition: C, arg, NATIVE_TRANSFER_SELECTOR, buildSession, getPermissionId } = core;
 
@@ -26,7 +26,19 @@ const SEL = (() => {
   };
 })();
 
-const DEFAULTS = Object.freeze({ budgetMultiplier: 10n, maxUses: 50, maxNativeRecipients: 10, usdcDecimals: 6 });
+const DEFAULTS = Object.freeze({ budgetMultiplier: 10n, maxUses: 50, maxNativeRecipients: 10, maxErc20Recipients: 10, usdcDecimals: 6 });
+
+/** Distinct checksummed recipients; never the account itself or the zero address. */
+function normaliseRecipients(scope, list, account, max, required) {
+  const raw = (list || []).map((r) => getAddress(r));
+  const recipients = [...new Set(raw)];
+  if (recipients.length !== raw.length) throw new Error(`${scope}: duplicate recipient`);
+  if (required && recipients.length === 0) throw new Error(`${scope}: at least one allowed recipient is required`);
+  if (recipients.length > max) throw new Error(`${scope}: at most ${max} recipients`);
+  if (recipients.some((r) => r === account)) throw new Error(`${scope}: the account cannot be a recipient`);
+  if (recipients.some((r) => r === ZERO_ADDRESS)) throw new Error(`${scope}: the zero address cannot be a recipient`);
+  return recipients;
+}
 
 function amountToUnits(scope, value, usdcDecimals) {
   if (typeof value !== 'string' || !/^\d+(\.\d+)?$/.test(value)) throw new Error(`${scope}: amount must be a decimal string`);
@@ -44,7 +56,8 @@ function amountToUnits(scope, value, usdcDecimals) {
  * @param {number} [p.maxUses=50]     max user ops for the whole session
  * @param {number} p.validUntil       unix seconds
  * @param {number} [p.validAfter=0]
- * @param {string[]} [p.recipients]   native scope: allowed ETH recipients (1..10, required)
+ * @param {string[]} [p.recipients]   native: allowed ETH recipients (1..10, required); erc20: allowed USDC
+ *                                    recipients (0..10; none = no transfers, only Aave supply)
  * @param {{usdcToken?:string,aavePool?:string,uniswapRouter?:string,wethToken?:string}} [p.contracts]
  */
 function compileScopeSession(p) {
@@ -63,25 +76,36 @@ function compileScopeSession(p) {
 
   let actions;
   let nativeBudget = 0n;
+  let erc20Recipients = [];
   if (scope === 'native') {
-    const recipients = [...new Set((p.recipients || []).map((r) => getAddress(r)))];
-    if (recipients.length === 0) throw new Error('native: at least one allowed recipient is required');
-    if (recipients.length > DEFAULTS.maxNativeRecipients) throw new Error(`native: at most ${DEFAULTS.maxNativeRecipients} recipients`);
-    if (recipients.some((r) => r === acct)) throw new Error('native: the account cannot be a recipient');
+    const recipients = normaliseRecipients(scope, p.recipients, acct, DEFAULTS.maxNativeRecipients, true);
     nativeBudget = budget;
     actions = recipients.map((r) => ({ target: r, selector: NATIVE_TRANSFER_SELECTOR, policies: [window] }));
   } else if (scope === 'erc20') {
     const usdc = need('usdcToken');
     const pool = need('aavePool');
-    actions = [
-      { target: usdc, selector: SEL.transfer, policies: [
-        policies.uniAction({ rules: [
-          { condition: C.NOT_EQUAL, offset: arg(1), ref: acct },
-          { condition: C.LESS_THAN_OR_EQUAL, offset: arg(2), ref: perTx },
-        ] }),
+    // Transfers only go to recipients the owner named when granting the session. No recipients = no transfers
+    // (Aave supply only). One recipient is pinned with UniAction alone; several need RecipientAllowlistPolicy
+    // because UniAction can only AND its rules.
+    const recipients = normaliseRecipients(scope, p.recipients, acct, DEFAULTS.maxErc20Recipients, false);
+    const amountRule = { condition: C.LESS_THAN_OR_EQUAL, offset: arg(2), ref: perTx };
+    actions = [];
+    if (recipients.length === 1) {
+      actions.push({ target: usdc, selector: SEL.transfer, policies: [
+        policies.uniAction({ rules: [{ condition: C.EQUAL, offset: arg(1), ref: recipients[0] }, amountRule] }),
         policies.spendingLimits([{ token: usdc, limit: budget }]),
         window,
-      ] },
+      ] });
+    } else if (recipients.length > 1) {
+      actions.push({ target: usdc, selector: SEL.transfer, policies: [
+        policies.uniAction({ rules: [{ condition: C.NOT_EQUAL, offset: arg(1), ref: acct }, amountRule] }),
+        policies.recipientAllowlist(recipients),
+        policies.spendingLimits([{ token: usdc, limit: budget }]),
+        window,
+      ] });
+    }
+    erc20Recipients = recipients;
+    actions.push(
       { target: usdc, selector: SEL.approve, policies: [
         policies.uniAction({ rules: [
           { condition: C.EQUAL, offset: arg(1), ref: pool },
@@ -94,7 +118,7 @@ function compileScopeSession(p) {
         policies.uniAction({ rules: [{ condition: C.LESS_THAN_OR_EQUAL, offset: arg(1), ref: perTx }] }),
         window,
       ] },
-    ];
+    );
   } else if (scope === 'uniswap') {
     const router = need('uniswapRouter');
     const weth = need('wethToken');
@@ -124,7 +148,9 @@ function compileScopeSession(p) {
   return {
     session,
     permissionId: getPermissionId(session),
-    summary: { scope, perTx: perTx.toString(), budget: budget.toString(), nativeBudget: nativeBudget.toString(), maxUses, validAfter, validUntil },
+    summary: { scope, perTx: perTx.toString(), budget: budget.toString(), nativeBudget: nativeBudget.toString(), maxUses, validAfter, validUntil,
+      recipients: scope === 'native' ? actions.map((a) => a.target) : erc20Recipients,
+      requiresProjectPolicy: erc20Recipients.length > 1 },
   };
 }
 

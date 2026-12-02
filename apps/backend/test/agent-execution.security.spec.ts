@@ -27,11 +27,24 @@ describe("independent signer execution policy", () => {
 
   it("limits transfers to the configured token and rejects standalone approvals", () => {
     const transfer = erc20.encodeFunctionData("transfer", [RECIPIENT, 1_000_000n]);
-    expect(() => assertAgentExecution(single(TOKEN, 0n, transfer), ACCOUNT, "erc20", "1", contracts)).not.toThrow();
-    expect(() => assertAgentExecution(single(RECIPIENT, 0n, transfer), ACCOUNT, "erc20", "1", contracts)).toThrow();
-    expect(() => assertAgentExecution(single(TOKEN, 0n, transfer), ACCOUNT, "erc20", "0.5", contracts)).toThrow();
+    expect(() => assertAgentExecution(single(TOKEN, 0n, transfer), ACCOUNT, "erc20", "1", contracts, [RECIPIENT])).not.toThrow();
+    expect(() => assertAgentExecution(single(RECIPIENT, 0n, transfer), ACCOUNT, "erc20", "1", contracts, [RECIPIENT])).toThrow();
+    expect(() => assertAgentExecution(single(TOKEN, 0n, transfer), ACCOUNT, "erc20", "0.5", contracts, [RECIPIENT])).toThrow();
     expect(() => assertAgentExecution(single(TOKEN, 0n, erc20.encodeFunctionData("approve", [RECIPIENT, 1n])),
       ACCOUNT, "erc20", "1", contracts)).toThrow();
+  });
+
+  it("allows ERC-20 transfers only to recipients granted with the session", () => {
+    const OTHER = "0x00000000000000000000000000000000000000aa";
+    const transfer = (to: string) => single(TOKEN, 0n, erc20.encodeFunctionData("transfer", [to, 1n]));
+    expect(() => assertAgentExecution(transfer(RECIPIENT), ACCOUNT, "erc20", "1", contracts, [RECIPIENT, OTHER])).not.toThrow();
+    expect(() => assertAgentExecution(transfer(OTHER), ACCOUNT, "erc20", "1", contracts, [RECIPIENT, OTHER])).not.toThrow();
+    expect(() => assertAgentExecution(transfer(OTHER), ACCOUNT, "erc20", "1", contracts, [RECIPIENT])).toThrow();
+    // Legacy agents without a recipient list cannot transfer at all.
+    expect(() => assertAgentExecution(transfer(RECIPIENT), ACCOUNT, "erc20", "1", contracts)).toThrow();
+    // Native scope mirrors the on-chain recipient list when one is stored.
+    expect(() => assertAgentExecution(single(OTHER, 1n), ACCOUNT, "native", "0.1", contracts, [RECIPIENT])).toThrow();
+    expect(() => assertAgentExecution(single(RECIPIENT, 1n), ACCOUNT, "native", "0.1", contracts, [RECIPIENT])).not.toThrow();
   });
 
   it("permits only the exact approve/deposit batch and rejects mismatched approvals", () => {

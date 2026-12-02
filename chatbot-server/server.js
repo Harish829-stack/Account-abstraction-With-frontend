@@ -26,7 +26,8 @@ const {
     minOutAfterSlippage,
     parsePositiveAmount,
     parseRecipient,
-    parseRepeat
+    parseRepeat,
+    requireGrantedRecipient
 } = require('./chatSafety');
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
@@ -500,7 +501,10 @@ app.post('/api/chat', async (req, res) => {
 
     try {
         // 1. Setup tools based on scope
-        const tools = buildTools(config.scope, localChain);
+        // Transfer tools are offered only when the owner granted recipients (none = Aave-only USDC assistant).
+        const hasRecipients = Array.isArray(config.recipients) && config.recipients.length > 0;
+        const tools = buildTools(config.scope, localChain, config)
+            .filter((tool) => hasRecipients || !['erc20_transfer', 'transfer_eth'].includes(tool.function.name));
         const systemPrompt = `You are a helpful Web3 AI assistant. Your job is to translate user requests into function calls.
         Keep normal replies concise: lead with the answer, then at most three short supporting points.
         Use plain language. Never expose raw JSON, tool names, internal field names, stack traces, or revert strings.
@@ -678,7 +682,13 @@ app.post('/api/chat', async (req, res) => {
     }
 });
 
-function buildTools(scope, localChain) {
+/** Approved recipients as a short sentence for tool descriptions (the model must pick one of them). */
+function describeRecipients(recipients) {
+    const list = Array.isArray(recipients) ? recipients.filter((r) => typeof r === 'string') : [];
+    return list.length ? ` Allowed recipients (the only addresses this assistant can pay): ${list.join(', ')}.` : '';
+}
+
+function buildTools(scope, localChain, config = {}) {
     const repeat = { type: 'string', description: 'Number of times to repeat this operation independently (1-5, normally "1")' };
     if (scope === 'uniswap') {
         return [{
@@ -702,7 +712,7 @@ function buildTools(scope, localChain) {
             type: 'function',
             function: {
                 name: 'erc20_transfer',
-                description: 'Transfer USDC to a recipient',
+                description: 'Transfer USDC to one of the approved recipients.' + describeRecipients(config.recipients),
                 parameters: {
                     type: 'object',
                     properties: {
@@ -734,7 +744,7 @@ function buildTools(scope, localChain) {
             type: 'function',
             function: {
                 name: 'transfer_eth',
-                description: 'Transfer native ETH to a recipient address',
+                description: 'Transfer native ETH to one of the approved recipients.' + describeRecipients(config.recipients),
                 parameters: {
                     type: 'object',
                     properties: {
@@ -770,7 +780,7 @@ async function buildToolCallData(name, args, { smartAccountAddress, localChain, 
         // The token is always the configured USDC (the session only allows that token anyway).
         const usdc = contract('usdcToken');
         if (!usdc) throw new Error('USDC is not configured on this network');
-        const recipient = parseRecipient(args.recipient, smartAccountAddress);
+        const recipient = requireGrantedRecipient(parseRecipient(args.recipient, smartAccountAddress), config.recipients);
         const amount = parsePositiveAmount(args.amount, 6, config.maxAmount);
         return encodeERC7579Single(usdc, 0n, encodeERC20Transfer(recipient, amount));
     }
@@ -785,7 +795,7 @@ async function buildToolCallData(name, args, { smartAccountAddress, localChain, 
         return encodeERC7579Batch([usdc, pool], [0n, 0n], [approveData, depositData]);
     }
     if (name === 'transfer_eth') {
-        const recipient = parseRecipient(args.recipient_address, smartAccountAddress);
+        const recipient = requireGrantedRecipient(parseRecipient(args.recipient_address, smartAccountAddress), config.recipients);
         const amount = parsePositiveAmount(args.amount_eth, 18, config.maxAmount);
         return encodeERC7579Single(recipient, amount, '0x');
     }

@@ -10,6 +10,7 @@ const fs = require('fs');
 const ss = require('..');
 const { factory: SAFE_FACTORY, contracts: CANON } = require('../canonical-deployments.json');
 const { factory: ARACHNID, contracts: NEXUS_CONTRACTS } = require('../nexus-deployments.json');
+const { contracts: PROJECT } = require('../project-deployments.json');
 const nx = require('../nexus.js');
 const REPO = path.resolve(__dirname, '../../..');
 const ART = process.env.ARTIFACTS_DIR ?? path.join(REPO, 'artifacts/contracts');
@@ -29,7 +30,7 @@ async function setup() {
     await provider.send('hardhat_setCode', [ss.ADDRESSES.ENTRY_POINT_V07, await provider.getCode(tmp)]);
   }
   if ((await provider.getCode(SAFE_FACTORY)) === '0x') await provider.send('hardhat_setCode', [SAFE_FACTORY, SAFE_FACTORY_CODE]);
-  for (const c of CANON) if ((await provider.getCode(c.address)) === '0x') await (await funder.sendTransaction({ to: SAFE_FACTORY, data: ethers.concat([c.salt, c.initCode]) })).wait();
+  for (const c of [...CANON, ...PROJECT]) if ((await provider.getCode(c.address)) === '0x') await (await funder.sendTransaction({ to: SAFE_FACTORY, data: ethers.concat([c.salt, c.initCode]) })).wait();
   // official Nexus 1.3.3 at its canonical addresses
   if ((await provider.getCode(ARACHNID)) === '0x') await provider.send('hardhat_setCode', [ARACHNID, SAFE_FACTORY_CODE]);
   for (const c of NEXUS_CONTRACTS) {
@@ -59,7 +60,8 @@ async function sendOp(account, key, calls, signFn) {
     if (d?.name === 'FailedOpWithRevert') { try { const inner = SSI.parseError(d.args[2]); why = `${d.args[1]} → ${inner.name}${inner.args.policy ? ' (' + policyName(inner.args.policy) + ')' : ''}`; } catch {} }
     return { ok: false, why };
   }
-  const tx = await EP.handleOps([op], bundler.address); const r = await tx.wait();
+  // Explicit limit: estimateGas on handleOps can exceed the EIP-7825 per-tx cap (16.7M) on newer dev chains.
+  const tx = await EP.handleOps([op], bundler.address, { gasLimit: 15_000_000n }); const r = await tx.wait();
   const ev = r.logs.map((l) => { try { return EP.interface.parseLog(l); } catch { return null; } }).find((x) => x?.name === 'UserOperationEvent');
   const rr = r.logs.map((l) => { try { return EP.interface.parseLog(l); } catch { return null; } }).find((x) => x?.name === 'UserOperationRevertReason');
   return { ok: ev.args.success, why: ev.args.success ? `executed (gasUsed ${ev.args.actualGasUsed})` : 'execution reverted ' + (rr ? rr.args.revertReason : '') };

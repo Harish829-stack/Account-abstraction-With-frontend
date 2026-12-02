@@ -26,6 +26,8 @@ const ADDRESSES = Object.freeze({
   TIME_FRAME_POLICY: '0x0000000000D30f611fA3bf652ac6879428586930',
   USAGE_LIMIT_POLICY: '0x00000000001d4479FA2A947026204d0283ceDe4B',
   VALUE_LIMIT_POLICY: '0x000000000021dC45451291BCDfc9f0B46d6f0278',
+  // Project policy (contracts/policies), CREATE2 via the same Safe Singleton Factory: see project-deployments.json.
+  RECIPIENT_ALLOWLIST_POLICY: require('./project-deployments.json').contracts.find((c) => c.name === 'RecipientAllowlistPolicy').address,
 });
 
 // eth_getCode checked 2026-11-27 (identical bytecode everywhere it exists).
@@ -85,6 +87,17 @@ const policies = {
     policy: ADDRESSES.SPENDING_LIMITS_POLICY,
     initData: abi.encode(['address[]', 'uint256[]'], [limits.map((l) => getAddress(l.token)), limits.map((l) => BigInt(l.limit))]),
   }),
+  /**
+   * The first static argument (ERC-20 transfer recipient) must be one of `recipients` (1..32, distinct, non-zero).
+   * Project policy: deploy it with scripts/deploy-canonical.cjs where it is missing.
+   */
+  recipientAllowlist: (recipients) => {
+    const list = [...new Set((recipients || []).map((r) => getAddress(r)))];
+    if (list.length === 0 || list.length > 32) throw new Error('recipientAllowlist needs 1..32 recipients');
+    if (list.length !== (recipients || []).length) throw new Error('recipientAllowlist: duplicate recipient');
+    if (list.some((r) => r === '0x0000000000000000000000000000000000000000')) throw new Error('recipientAllowlist: zero address');
+    return { policy: ADDRESSES.RECIPIENT_ALLOWLIST_POLICY, initData: abi.encode(['address[]'], [list]) };
+  },
   /**
    * Argument rules. offsets EXCLUDE the 4-byte selector: use arg(n) for the n-th static argument.
    * At least one rule is required (the policy treats 0 rules as "not initialised" and reverts).

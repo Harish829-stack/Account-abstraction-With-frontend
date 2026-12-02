@@ -18,7 +18,8 @@
       "require": "./nexus.js",
       "default": "./nexus.js"
     },
-    "./nexus-deployments.json": "./nexus-deployments.json"
+    "./nexus-deployments.json": "./nexus-deployments.json",
+    "./project-deployments.json": "./project-deployments.json"
   },
   "files": [
     "canonical-deployments.json",
@@ -26,13 +27,14 @@
     "index.js",
     "index.mjs",
     "nexus-deployments.json",
+    "project-deployments.json",
     "nexus.js",
     "scopes.js",
     "scripts"
   ],
   "scripts": {
     "test": "node --test test/unit.test.cjs",
-    "test:e2e": "node test/e2e.local.cjs && node test/e2e.scopes.cjs && node test/e2e.modules.cjs",
+    "test:e2e": "node test/e2e.local.cjs && node test/e2e.policy.cjs && node test/e2e.scopes.cjs && node test/e2e.modules.cjs",
     "deploy:canonical": "node scripts/deploy-canonical.cjs"
   },
   "dependencies": {
