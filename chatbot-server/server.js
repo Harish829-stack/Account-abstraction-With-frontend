@@ -14,7 +14,6 @@ const {
 } = require('./userOpBuilder');
 const { resolvePaymasterRoute } = require('./paymasterRouter');
 const { toPublicError } = require('./errorTranslator');
-const { isToolAllowed } = require('./securityPolicy');
 const { ActionTag } = require('@aa/action-tags');
 const smartSessions = require('@aa/smart-sessions');
 const { getStubSignature } = require('./stubSignature');
@@ -24,13 +23,14 @@ const {
     minOutAfterSlippage,
     parsePositiveAmount,
     parseRecipient,
-    parseRepeat,
     requireGrantedRecipient
 } = require('./chatSafety');
 const { createAuthMiddleware, getAuthorization } = require('../packages/server-auth');
 
 const { loadChains } = require('./chains');
 const { describeIntent, simulateExecution, decideTier, publicPreview } = require('./agentPipeline');
+const { SYSTEM_PROMPT, toolsFor } = require('./agentPrompt');
+const { validateToolCalls } = require('./toolValidation');
 const { createStore, createLock, createIdempotency, LockBusyError } = require('./kvStore');
 const { createPendingActions } = require('./pendingActions');
 
@@ -511,17 +511,8 @@ app.post('/api/chat', async (req, res) => {
     try {
         // 1. Setup tools based on scope
         // Transfer tools are offered only when the owner granted recipients (none = Aave-only USDC assistant).
-        const hasRecipients = Array.isArray(config.recipients) && config.recipients.length > 0;
-        const tools = buildTools(config.scope, localChain, config)
-            .filter((tool) => hasRecipients || !['erc20_transfer', 'transfer_eth'].includes(tool.function.name));
-        const systemPrompt = `You are a helpful Web3 AI assistant. Your job is to translate user requests into function calls.
-        Keep normal replies concise: lead with the answer, then at most three short supporting points.
-        Use plain language. Never expose raw JSON, tool names, internal field names, stack traces, or revert strings.
-        Do not invent balances, prices, transaction results, addresses, or hashes.
-        If the user asks to repeat an action, set the 'repeat' parameter to that number.
-        CRITICAL: Use the configured protocol addresses. Never invent USDC, WETH, router, or Aave pool addresses.
-        CRITICAL: If the user does not specify a recipient address for a transfer, DO NOT hallucinate an address. You must return a normal text response asking them to provide the recipient address.
-        CRITICAL: If the user asks to deposit, supply, invest, or stake USDC into Aave while the active scope is erc20, call aave_supply.`;
+        const tools = toolsFor(config, localChain);
+        const systemPrompt = SYSTEM_PROMPT;
 
         // 2. Call the model (bounded by the client timeout set on the Groq client)
         const chatCompletion = await groq.chat.completions.create({
@@ -540,29 +531,21 @@ app.post('/api/chat', async (req, res) => {
             return res.json({ reply: responseMessage.content, ops: [] });
         }
 
-        // 3. Process Tool Call & Validate. Everything the model returned is untrusted input.
-        // One action per message: several tool calls would otherwise run (or be dropped) without the user seeing each.
+        // 3. Validate what the model returned (untrusted input): one action, an allowed tool, well-formed arguments,
+        // granted recipient, amount within the per-transaction limit, repeat 1-5.
         const promptHash = hashPrompt(MODEL_ID, systemPrompt, message);
-        if (responseMessage.tool_calls.length > 1) {
-            decision('REFUSED', { reason: 'more than one tool call', promptHash });
-            return res.json({ reply: 'I can do one action per message. Please ask for each action separately.', ops: [] });
+        const checked = validateToolCalls(responseMessage.tool_calls, config, smartAccountAddress);
+        if (!checked.ok) {
+            decision('REFUSED', { reason: checked.reason, promptHash, details: { tool: responseMessage.tool_calls.map((t) => t.function?.name).join(',').slice(0, 80) } });
+            if (checked.code === 'ACTION_NOT_ALLOWED') return res.status(400).json({ code: 'ACTION_NOT_ALLOWED', error: 'This assistant is not authorized for that action.' });
+            if (checked.code === 'ONE_ACTION') return res.json({ reply: 'I can do one action per message. Please ask for each action separately.', ops: [] });
+            if (checked.code === 'BAD_ARGUMENTS') return res.json({ reply: 'I could not understand that request. Please rephrase it with the amount and recipient.', ops: [] });
+            return res.json({ reply: `Rejected: ${checked.reason}.`, ops: [] });
         }
         const toolCall = responseMessage.tool_calls[0];
-        if (!isToolAllowed(config.scope, toolCall.function?.name)) {
-            decision('REFUSED', { reason: `tool not allowed: ${String(toolCall.function?.name).slice(0, 40)}`, promptHash });
-            return res.status(400).json({ code: 'ACTION_NOT_ALLOWED', error: 'This assistant is not authorized for that action.' });
-        }
-        let args;
-        try {
-            args = JSON.parse(toolCall.function.arguments || '{}');
-            if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('arguments must be an object');
-        } catch {
-            return res.json({ reply: 'I could not understand that request. Please rephrase it with the amount and recipient.', ops: [] });
-        }
-        let repeatCount;
+        const { args, repeatCount } = checked;
         let callData;
         try {
-            repeatCount = parseRepeat(args.repeat);
             callData = await buildToolCallData(toolCall.function.name, args, {
                 smartAccountAddress, localChain, activeChainInfo, config, provider: chainProvider
             });
@@ -879,84 +862,6 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
         if (error instanceof LockBusyError) return result(409, { code: error.code, error: error.message });
         throw error;
     }
-}
-
-/** Approved recipients as a short sentence for tool descriptions (the model must pick one of them). */
-function describeRecipients(recipients) {
-    const list = Array.isArray(recipients) ? recipients.filter((r) => typeof r === 'string') : [];
-    return list.length ? ` Allowed recipients (the only addresses this assistant can pay): ${list.join(', ')}.` : '';
-}
-
-function buildTools(scope, localChain, config = {}) {
-    const repeat = { type: 'string', description: 'Number of times to repeat this operation independently (1-5, normally "1")' };
-    if (scope === 'uniswap') {
-        return [{
-            type: 'function',
-            function: {
-                name: 'uniswap_swap',
-                description: 'Swap ETH for USDC on ' + localChain.name,
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        amountIn: { type: 'string', description: 'Amount of ETH to swap in human-readable format (e.g. "0.001")' },
-                        repeat
-                    },
-                    required: ['amountIn']
-                }
-            }
-        }];
-    }
-    if (scope === 'erc20') {
-        return [{
-            type: 'function',
-            function: {
-                name: 'erc20_transfer',
-                description: 'Transfer USDC to one of the approved recipients.' + describeRecipients(config.recipients),
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        recipient: { type: 'string', description: 'Address of the recipient' },
-                        amount: { type: 'string', description: 'Amount of USDC in human-readable format (e.g., "1.5")' },
-                        repeat
-                    },
-                    required: ['recipient', 'amount']
-                }
-            }
-        }, {
-            type: 'function',
-            function: {
-                name: 'aave_supply',
-                description: 'Supply USDC to the configured Aave Yield Pool. This executes approve + deposit as one batch UserOp.',
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        amount: { type: 'string', description: 'Amount of USDC in human-readable format (e.g., "100")' },
-                        repeat
-                    },
-                    required: ['amount']
-                }
-            }
-        }];
-    }
-    if (scope === 'native') {
-        return [{
-            type: 'function',
-            function: {
-                name: 'transfer_eth',
-                description: 'Transfer native ETH to one of the approved recipients.' + describeRecipients(config.recipients),
-                parameters: {
-                    type: 'object',
-                    properties: {
-                        recipient_address: { type: 'string', description: 'The recipient wallet address (0x...)' },
-                        amount_eth: { type: 'string', description: 'Amount of ETH to send in human-readable format (e.g., "0.001")' },
-                        repeat
-                    },
-                    required: ['recipient_address', 'amount_eth']
-                }
-            }
-        }];
-    }
-    return [];
 }
 
 /**

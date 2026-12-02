@@ -22,6 +22,7 @@ function parsePositiveAmount(value, decimals, maxAmount) {
     if (typeof value !== 'string' && typeof value !== 'number') throw new Error('amount is required');
     const text = String(value).trim();
     if (!/^\d+(\.\d+)?$/.test(text)) throw new Error('amount must be a positive number like "0.5"');
+    if ((text.split('.')[1] || '').length > decimals) throw new Error(`amount has more than ${decimals} decimal places`);
     const amount = ethers.parseUnits(text, decimals);
     if (amount <= 0n) throw new Error('amount must be greater than zero');
     if (amount > ethers.parseUnits(String(maxAmount || '0'), decimals)) throw new Error('amount exceeds max allowed');

@@ -2,7 +2,7 @@
 // Rebuilds (or, with --check, verifies) project-deployments.json from contracts/policies/*.sol.
 // The address is a CREATE2 address on the Safe Singleton Factory, so it is the same on every chain, but only for
 // byte-identical init code: the compiler version and settings below are part of the address.
-//   npx -y -p solc@0.8.28 node packages/smart-sessions/scripts/build-project-policies.cjs [--check]
+//   cd packages/smart-sessions && npm i --no-save solc@0.8.28 && node scripts/build-project-policies.cjs [--check]
 const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
@@ -15,7 +15,7 @@ const SOLC = '0.8.28';
 const SETTINGS = { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun', metadata: { bytecodeHash: 'none', appendCBOR: false } };
 const POLICIES = [{ name: 'RecipientAllowlistPolicy', file: 'contracts/policies/RecipientAllowlistPolicy.sol', saltLabel: 'aa-smart-wallet.RecipientAllowlistPolicy.v1' }];
 
-if (!solc.version().startsWith(SOLC)) throw new Error(`solc ${SOLC} is required (found ${solc.version()}); run with npx -y -p solc@${SOLC}`);
+if (!solc.version().startsWith(SOLC)) throw new Error(`solc ${SOLC} is required (found ${solc.version()}); run: npm i --no-save solc@${SOLC}`);
 const contracts = POLICIES.map((p) => {
   const input = { language: 'Solidity', sources: { [path.basename(p.file)]: { content: fs.readFileSync(path.join(REPO, p.file), 'utf8') } },
     settings: { ...SETTINGS, outputSelection: { '*': { '*': ['evm.bytecode.object', 'evm.deployedBytecode.object'] } } } };
