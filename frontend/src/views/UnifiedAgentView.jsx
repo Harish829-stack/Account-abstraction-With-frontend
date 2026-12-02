@@ -709,25 +709,13 @@ export default function UnifiedAgentView() {
         setIsFinancialLoading(true);
         const newHistory = [...financeAgentHistory, { role: 'user', content: text }];
         try {
-            const latestContext = await loadFinancialContext();
-            const latestPortfolio = latestContext.portfolio || portfolio;
-            const latestPrices = latestContext.prices || prices;
-            const latestAaveMarket = latestContext.aaveMarket || aaveMarket;
+            // Refresh the sidebar; the agent reads balances and prices from the server itself (no client context).
+            await loadFinancialContext();
             const { data } = await axios.post(`${FINANCIAL_API}/api/financial/chat`, {
                 message: text,
                 smartAccountAddress,
                 chainId: Number(chainId) || getDefaultChainId(),
-                userId: eoaAddress,
-                conversationHistory: newHistory.slice(-10),
-                liveContext: {
-                    smartAccountAddress,
-                    portfolioBalances: latestPortfolio?.assets,
-                    totalPortfolioValueUsd: latestPortfolio?.totalValueUsd,
-                    aaveSupplyApy: latestAaveMarket?.supplyApyPercentage,
-                    ethPriceUsd: latestPrices?.ETH_USD?.priceUsd,
-                    ethTrend: latestPrices?.ETH_USD?.priceChange24h > 0 ? 'rising' : 'crashing',
-                    allMarketPrices: latestPrices
-                }
+                conversationHistory: newHistory.slice(-10)
             });
             const agentMsg = {
                 id: Date.now() + 1,

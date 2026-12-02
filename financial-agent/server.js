@@ -29,6 +29,7 @@ const {
   ConflictError,
 } = require('./transactions/proposalService');
 const { getChainConfig } = require('./config/chains');
+const { describeCalls } = require('./transactions/describeCalls');
 const { createAuthMiddleware } = require('../packages/server-auth');
 const { isChainEnabled, describeEnabledChains, DEFAULT_CHAIN_ID } = require('./config/chains');
 
@@ -311,18 +312,26 @@ app.post('/api/financial/proposals', async (req, res) => {
       return res.status(400).json({ error: 'userId, smartAccountAddress, chainId, action, calls are required' });
     }
 
+    if (typeof action !== 'string' || !ACTIONS.has(action)) {
+      throw Object.assign(new Error(`action must be one of ${[...ACTIONS].join(', ')}`), { statusCode: 400 });
+    }
+    const account = requireAddress(smartAccountAddress, 'smartAccountAddress');
+    const resolvedChainId = requireChainId(chainId);
+    const checkedCalls = requireCalls(calls);
+    // The summary the user will confirm is decoded from the calls; a client-written summary is never stored as such.
+    const described = describeCalls(getChainConfig(resolvedChainId), checkedCalls, account);
+    if (described.action !== action) {
+      throw Object.assign(new Error(`calls do not match action ${action} (they are ${described.action})`), { statusCode: 400 });
+    }
     const proposal = await createProposal({
       userId: userId.toLowerCase(),
-      smartAccountAddress: requireAddress(smartAccountAddress, 'smartAccountAddress'),
+      smartAccountAddress: account,
       agentAddress: agentAddress ? requireAddress(agentAddress, 'agentAddress') : 'direct',
-      chainId: requireChainId(chainId),
-      action: (() => {
-        if (typeof action !== 'string' || !ACTIONS.has(action)) throw Object.assign(new Error(`action must be one of ${[...ACTIONS].join(', ')}`), { statusCode: 400 });
-        return action;
-      })(),
-      calls: requireCalls(calls),
-      displayedSummary: requireSmallObject(displayedSummary, 'displayedSummary'),
-      financialContext: requireSmallObject(financialContext, 'financialContext'),
+      chainId: resolvedChainId,
+      action,
+      calls: checkedCalls,
+      displayedSummary: described.displayedSummary,
+      financialContext: { ...requireSmallObject(financialContext, 'financialContext'), clientNote: displayedSummary ? 'client summary ignored' : undefined },
     });
 
     res.status(201).json(proposal);

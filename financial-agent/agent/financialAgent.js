@@ -67,43 +67,24 @@ const READ_ONLY_TOOLS = [
     type: 'function',
     function: {
       name: 'get_portfolio_snapshot',
-      description: 'Get the current portfolio balances and USD values for a smart account. Returns ETH and USDC balances with prices.',
-      parameters: {
-        type: 'object',
-        properties: {
-          chainId: { type: 'number', description: 'Chain ID (e.g. 11155111 for Sepolia)' },
-          walletAddress: { type: 'string', description: 'Smart account address (0x...)' },
-        },
-        required: ['chainId', 'walletAddress'],
-      },
+      description: "Get the signed-in user's portfolio balances and USD values (ETH and USDC with prices) on the current network.",
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
     type: 'function',
     function: {
       name: 'get_market_prices',
-      description: 'Get current on-chain Chainlink price feed data for assets on a given chain.',
-      parameters: {
-        type: 'object',
-        properties: {
-          chainId: { type: 'number', description: 'Chain ID' },
-        },
-        required: ['chainId'],
-      },
+      description: 'Get current Chainlink price feed data for assets on the current network.',
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
     type: 'function',
     function: {
       name: 'get_aave_usdc_market',
-      description: 'Get Aave V3 USDC reserve metrics including supply APY, available liquidity, and reserve status.',
-      parameters: {
-        type: 'object',
-        properties: {
-          chainId: { type: 'number', description: 'Chain ID. Aave V3 is available on Ethereum Sepolia (11155111).' },
-        },
-        required: ['chainId'],
-      },
+      description: 'Get Aave V3 USDC reserve metrics on the current network: supply APY, available liquidity and reserve status.',
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
@@ -114,13 +95,12 @@ const READ_ONLY_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          chainId: { type: 'number', description: 'Chain ID' },
-          tokenIn: { type: 'string', description: 'Input token address' },
-          tokenOut: { type: 'string', description: 'Output token address' },
+          tokenIn: { type: 'string', enum: ['ETH', 'USDC'], description: 'Input asset' },
+          tokenOut: { type: 'string', enum: ['ETH', 'USDC'], description: 'Output asset' },
           amountIn: { type: 'string', description: 'Human-readable amount (e.g. "1.0")' },
           feeTier: { type: 'number', enum: [500, 3000, 10000], description: 'Pool fee tier (default 3000)' },
         },
-        required: ['chainId', 'tokenIn', 'tokenOut', 'amountIn'],
+        required: ['tokenIn', 'tokenOut', 'amountIn'],
       },
     },
   },
@@ -168,12 +148,9 @@ const PREPARATION_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          chainId: { type: 'number' },
-          smartAccountAddress: { type: 'string' },
           amountUsdc: { type: 'string', description: 'Human-readable USDC amount (e.g. "500")' },
-          estimatedApy: { type: 'string', description: 'The APY shown to user (e.g. "4.82")' },
         },
-        required: ['chainId', 'smartAccountAddress', 'amountUsdc', 'estimatedApy'],
+        required: ['amountUsdc'],
       },
     },
   },
@@ -415,12 +392,15 @@ async function _executeTool(name, args, context, accumulator) {
     }
 
     case 'get_uniswap_quote': {
-      return getUniswapQuote(provider, chainId, {
-        tokenIn: args.tokenIn,
-        tokenOut: args.tokenOut,
-        amountIn: args.amountIn,
-        feeTier: args.feeTier,
-      });
+      // Assets are chosen by symbol; addresses always come from configuration, never from the model.
+      const chain = getChainConfig(chainId);
+      const addressOf = { ETH: chain.wethAddress, USDC: chain.usdcAddress };
+      const tokenIn = addressOf[args.tokenIn];
+      const tokenOut = addressOf[args.tokenOut];
+      if (!tokenIn || !tokenOut || tokenIn === tokenOut) throw new Error('Quotes are available for ETH ↔ USDC only');
+      if (typeof args.amountIn !== 'string' || !/^\d+(\.\d{1,18})?$/.test(args.amountIn)) throw new Error('amountIn must be a positive decimal number');
+      const feeTier = [500, 3000, 10000].includes(Number(args.feeTier)) ? Number(args.feeTier) : 3000;
+      return getUniswapQuote(provider, chainId, { tokenIn, tokenOut, amountIn: args.amountIn, feeTier });
     }
 
     case 'calculate_yield_scenario': {
@@ -466,6 +446,9 @@ async function _executeTool(name, args, context, accumulator) {
         usdcAmount,
       ]);
 
+      // The APY shown with the proposal is the server's cached market value, not a number the model wrote.
+      const market = await getMarketData(chainId).catch(() => null);
+      const serverApy = market && Number.isFinite(Number(market.aaveApyBps)) ? (Number(market.aaveApyBps) / 100).toFixed(2) : null;
       const proposal = await createProposal({
         userId: context.userId,
         smartAccountAddress: context.smartAccountAddress,
@@ -480,11 +463,11 @@ async function _executeTool(name, args, context, accumulator) {
           inputAsset: 'USDC',
           inputAmount: args.amountUsdc,
           protocol: 'Aave V3',
-          estimatedApy: args.estimatedApy,
+          estimatedApy: serverApy,
           description: `Supply ${args.amountUsdc} USDC to Aave V3 on ${chain.name}`,
         },
         financialContext: {
-          apy: args.estimatedApy,
+          apy: serverApy,
           amountUsdc: args.amountUsdc,
           chainId,
           quoteTimestamp: Math.floor(Date.now() / 1000),
@@ -503,7 +486,7 @@ async function _executeTool(name, args, context, accumulator) {
         type: 'AAVE_SUPPLY',
         asset: 'USDC',
         amount: args.amountUsdc,
-        estimatedApy: args.estimatedApy,
+        estimatedApy: serverApy,
         proposalId: proposal.id,
       });
 
