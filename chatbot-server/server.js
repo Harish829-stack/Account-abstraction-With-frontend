@@ -31,6 +31,7 @@ const { loadChains } = require('./chains');
 const { describeIntent, simulateExecution, decideTier, publicPreview } = require('./agentPipeline');
 const { SYSTEM_PROMPT, toolsFor } = require('./agentPrompt');
 const { validateToolCalls } = require('./toolValidation');
+const { createFinancialRouter, startProposalSweeper } = require('./financial/routes');
 const { createStore, createLock, createIdempotency, LockBusyError } = require('./kvStore');
 const { createPendingActions } = require('./pendingActions');
 
@@ -96,8 +97,10 @@ app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 const rateLimiter = createRateLimiter();
 if (rateLimiter) app.use(rateLimiter);
 
+// Financial GET routes carry the chain in the path (/financial/portfolio/:chainId/...).
+const chainIdFromPath = (req) => req.path.match(/^\/financial\/(?:portfolio|aave)\/(\d+)(?:\/|$)/)?.[1];
 app.use('/api', (req, res, next) => {
-    const requestedChainId = Number(req.query.chainId || req.body?.chainId || chainRegistry.defaultChainId);
+    const requestedChainId = Number(req.query.chainId || req.body?.chainId || chainIdFromPath(req) || chainRegistry.defaultChainId);
     if (!chainRegistry.isEnabled(requestedChainId)) {
         return res.status(400).json({
             code: 'WRONG_NETWORK',
@@ -137,8 +140,11 @@ const defaultChainId = chainRegistry.defaultChainId;
 app.use('/api', createAuthMiddleware({
     backendUrl: agentStoreApiUrl,
     defaultChainId,
+    resolveChainId: chainIdFromPath,
     resolveAccount: (req) => req.body?.smartAccountAddress
         || req.path.match(/^\/agent\/(?:status\/|sync\/)?(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
+        || req.path.match(/^\/financial\/portfolio\/\d+\/(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
+        || req.path.match(/^\/financial\/aave\/\d+\/usdc\/(0x[a-fA-F0-9]{40})(?:\/|$)/)?.[1]
 }));
 
 const normalizeAddress = (value) => {
@@ -1011,10 +1017,15 @@ function createUserRateLimiter(perMinute) {
     };
 }
 
+// Financial assistant (formerly the separate financial-agent service): same auth, chain checks and shared store.
+app.use(createFinancialRouter({ kv }));
+startProposalSweeper();
+app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
+
 const PORT = process.env.PORT || 3002;
 
 const server = app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
-    console.log(`Chatbot backend listening on port ${PORT}`);
+    console.log(`Agent service (chat + financial assistant) listening on port ${PORT}`);
 });
 
 // Finish in-flight requests on shutdown instead of cutting transactions off mid-flight.

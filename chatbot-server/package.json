@@ -1,12 +1,14 @@
 {
   "name": "chatbot-server",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Agent service: chat assistant (session-key actions) and financial assistant (analysis, quotes, proposals)",
+  "main": "server.js",
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "start": "node server.js",
+    "test": "node --test test/*.test.js test/financial/*.test.js",
     "eval": "node evals/run.js",
-    "eval:dry": "node evals/run.js --dry"
+    "eval:dry": "node evals/run.js --dry",
+    "db:generate": "prisma generate --schema=financial/prisma/schema.prisma"
   },
   "keywords": [],
   "author": "",
@@ -14,6 +16,7 @@
   "dependencies": {
     "@aa/action-tags": "file:../packages/action-tags",
     "@aa/smart-sessions": "file:../packages/smart-sessions",
+    "@prisma/client": "^5.22.0",
     "axios": "^1.18.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
@@ -21,5 +24,8 @@
     "express": "^5.2.1",
     "groq-sdk": "^1.3.0",
     "ioredis": "^5.11.1"
+  },
+  "devDependencies": {
+    "prisma": "^5.22.0"
   }
 }

@@ -1,5 +1,8 @@
 # AA Smart Wallet — Onboarding and Railway Runbook
 
+> **2026-12-02: `financial-agent` is merged into the agent service.** Its code lives in `chatbot-server/financial/`, its routes (`/api/financial/*`) are served by `chatbot-server` on port 3002, its settings go in `chatbot-server/.env`, and `npm run db:generate` there builds the client for its three tables (the backend still owns the schema and migrations; there is no `db:push` any more). Read older references to `financial-agent/…`, port 3003 and `financial-agent/.env` below with that mapping. Agent end-to-end tests: `scripts/run-e2e.sh`; CI: `.github/workflows/ci.yml`.
+
+
 Repository state reviewed: 2026-10-07. Source citations use `path:line`. Commands assume the repository root unless a preceding `cd` changes it. Never copy real keys into tickets, logs, or source control.
 
 ## 1. OVERVIEW

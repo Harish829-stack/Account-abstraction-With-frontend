@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const _internal = require('../agent/history');
+const _internal = require('../../financial/agent/history');
 
 test('client conversation history keeps only plain user/assistant text, bounded', () => {
   const history = [

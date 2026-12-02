@@ -1,0 +1,71 @@
+// Prisma CLIENT schema for the agent service's financial assistant.
+// ─────────────────────────────────────────────────────────────────────────────
+// The database (tables, migrations) is owned by apps/backend/prisma/schema.prisma. This file declares only the three
+// tables the assistant reads and writes, copied from there, so the generated client cannot touch anything else.
+// NEVER run `prisma db push` or `prisma migrate` with this file: it would try to drop every other table.
+// The SmartAccount relation fields are omitted on purpose; the foreign keys are still enforced by the database.
+// test/financial/schema.test.js fails if these models drift from the backend schema.
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model TransactionProposal {
+  id                  String   @id @default(cuid())
+
+  userId              String
+  smartAccountAddress String
+  agentAddress        String
+  chainId             Int
+
+  action              String
+  calls               Json
+  displayedSummary    Json
+  financialContext    Json
+
+  status              String   @default("AWAITING_CONFIRMATION")
+  expiresAt           DateTime
+  createdAt           DateTime @default(now())
+  confirmedAt         DateTime?
+  executedAt          DateTime?
+
+  userOpHash          String?
+  transactionHash     String?
+
+  auditLogs           FinancialAuditLog[]
+
+  @@index([userId, status])
+  @@index([smartAccountAddress, chainId])
+}
+
+model FinancialSnapshot {
+  id                  String   @id @default(cuid())
+  userId              String
+  smartAccountAddress String
+  chainId             Int
+  portfolioJson       Json
+  createdAt           DateTime @default(now())
+
+
+  @@index([userId, chainId])
+}
+
+model FinancialAuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  proposalId String?
+  eventType  String
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now())
+
+  proposal   TransactionProposal? @relation(fields: [proposalId], references: [id])
+
+  @@index([userId, eventType])
+  @@index([proposalId])
+}

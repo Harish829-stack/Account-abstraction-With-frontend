@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ethers } = require('ethers');
-const { describeCalls } = require('../transactions/describeCalls');
+const { describeCalls } = require('../../financial/transactions/describeCalls');
 
 const chain = {
   name: 'Testnet',

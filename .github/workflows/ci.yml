@@ -60,17 +60,16 @@ jobs:
         working-directory: packages/smart-sessions
       - run: npm ci
         working-directory: chatbot-server
-      - name: Chatbot unit tests (stores also against Redis)
+      - name: "Agent service tests (chat + financial; stores also against Redis)"
         run: npm test
         working-directory: chatbot-server
         env: { TEST_REDIS_URL: "redis://localhost:6379" }
       - name: Agent evals (dry) — every jailbroken tool call must be refused by the service
         run: npm run eval:dry
         working-directory: chatbot-server
-      - run: npm ci --ignore-scripts
-        working-directory: financial-agent
-      - run: npm test
-        working-directory: financial-agent
+      - name: Prisma client for the financial assistant's tables
+        run: npm run db:generate
+        working-directory: chatbot-server
       - name: Smart Sessions unit tests
         run: npm test
         working-directory: packages/smart-sessions

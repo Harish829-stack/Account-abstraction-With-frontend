@@ -10,7 +10,7 @@ the chains enabled in each service's `.env` (`ENABLED_CHAIN_IDS`; Base Sepolia `
   receipt reconciliation, and event indexing.
 - `chatbot-server/` — Groq tool planning and guarded session-key UserOperation
   construction.
-- `financial-agent/` — Portfolio, market, Aave, Uniswap, and transaction
+- `chatbot-server/financial/` — (served by the agent service; formerly `financial-agent/`) Portfolio, market, Aave, Uniswap, and transaction
   proposal APIs.
 - `contracts/` and `scripts/` — ERC-4337/ERC-7579 contracts and controlled
   deployment utilities.

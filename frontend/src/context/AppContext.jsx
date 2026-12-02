@@ -27,7 +27,7 @@ import { ActionTag, expandActionTags, labelToActionTag, normalizeActionTags } fr
 import { readStoredJson, readStoredString, removeStoredValue, StorageKey, subscribeToStorage, writeStoredJson, writeStoredString } from "../utils/storage";
 
 const AppContext = createContext();
-const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || "http://127.0.0.1:3003").replace(/\/$/, "");
+const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || import.meta.env.VITE_CHATBOT_API_URL || "http://127.0.0.1:3002").replace(/\/$/, "");
 const SHARED_DATA_CACHE_KEY = "aa_wallet_shared_data_cache";
 const AGENT_READY_CACHE_KEY = "aa_wallet_agent_ready_accounts";
 const SHARED_DATA_MAX_AGE_MS = 5 * 60 * 1000;

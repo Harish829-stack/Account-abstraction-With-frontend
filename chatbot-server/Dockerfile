@@ -1,5 +1,8 @@
 FROM node:20-alpine
 
+# Prisma (financial assistant) needs OpenSSL on Alpine.
+RUN apk add --no-cache openssl
+
 WORKDIR /workspace/chatbot-server
 
 # The chatbot uses the repo-local @aa/action-tags package. Preserve the
@@ -10,9 +13,12 @@ COPY packages/server-auth/ ../packages/server-auth/
 COPY packages/smart-sessions/ ../packages/smart-sessions/
 RUN cd ../packages/smart-sessions && npm ci --omit=dev --ignore-scripts
 COPY chatbot-server/package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci
 
 COPY chatbot-server/ ./
+# Client for the financial assistant's three tables (the backend owns the database and its migrations),
+# then drop dev dependencies (the Prisma CLI).
+RUN npm run db:generate && npm prune --omit=dev
 
 ENV NODE_ENV=production
 USER node

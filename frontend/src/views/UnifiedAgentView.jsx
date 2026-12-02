@@ -629,7 +629,7 @@ export default function UnifiedAgentView() {
     const isChatLoading = isFinancialAgent ? isFinancialLoading : isChatbotLoading;
     const activeAgent = isFinancialAgent ? null : agents.find(a => a.agentAddress === activeAgentAddress);
     
-    const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || 'http://127.0.0.1:3003').replace(/\/$/, '');
+    const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || import.meta.env.VITE_CHATBOT_API_URL || 'http://127.0.0.1:3002').replace(/\/$/, '');
 
     const fmtTime = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
@@ -726,11 +726,11 @@ export default function UnifiedAgentView() {
         try {
             // Refresh the sidebar; the agent reads balances and prices from the server itself (no client context).
             await loadFinancialContext();
+            // The service keeps the conversation history itself; only the new message is sent.
             const { data } = await axios.post(`${FINANCIAL_API}/api/financial/chat`, {
                 message: text,
                 smartAccountAddress,
-                chainId: Number(chainId) || getDefaultChainId(),
-                conversationHistory: newHistory.slice(-10)
+                chainId: Number(chainId) || getDefaultChainId()
             });
             const agentMsg = {
                 id: Date.now() + 1,

@@ -6,9 +6,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 'use strict';
-const { getAuthorization } = require('../../packages/server-auth');
+const { getAuthorization } = require('../../../packages/server-auth');
 
-const BACKEND_URL = (process.env.BACKEND_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+const BACKEND_URL = (process.env.BACKEND_API_URL || process.env.AGENT_STORE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const TIMEOUT_MS  = 8_000;
 
 async function _get(path) {

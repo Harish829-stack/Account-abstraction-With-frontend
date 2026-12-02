@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildChainConfigs, parseEnabledChainIds } = require('../config/chains');
+const { buildChainConfigs, parseEnabledChainIds } = require('../../financial/config/chains');
 
 test('chains come only from this service env', () => {
   const { configs, defaultChainId } = buildChainConfigs({

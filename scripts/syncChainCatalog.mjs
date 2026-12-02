@@ -10,7 +10,7 @@ const targets = [
   "frontend/src/config/chain-catalog.json",
   "apps/backend/src/config/chain-catalog.json",
   "chatbot-server/chain-catalog.json",
-  "financial-agent/config/chain-catalog.json",
+  "chatbot-server/financial/config/chain-catalog.json",
 ];
 const content = fs.readFileSync(source, "utf8");
 const check = process.argv.includes("--check");

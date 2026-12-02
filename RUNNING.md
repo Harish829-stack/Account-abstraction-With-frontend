@@ -1,6 +1,6 @@
 # Running the project
 
-This repository is a multi-chain smart-wallet platform. Each service enables its own chains in its `.env` (`ENABLED_CHAIN_IDS`, default Base Sepolia `84532`). It has a React frontend, NestJS API, PostgreSQL/Prisma persistence, Redis, a chatbot service, a financial-agent service, and Hardhat contracts/scripts.
+This repository is a multi-chain smart-wallet platform. Each service enables its own chains in its `.env` (`ENABLED_CHAIN_IDS`, default Base Sepolia `84532`). It has a React frontend, NestJS API, PostgreSQL/Prisma persistence, Redis, one agent service (`chatbot-server`: chat assistant and financial assistant), and Hardhat contracts/scripts.
 
 ## Prerequisites
 
@@ -20,8 +20,7 @@ npm ci                         # Hardhat/contracts
 cp .env.example .env
 cp frontend/.env.example frontend/.env
 cp apps/backend/.env.example apps/backend/.env
-cp chatbot-server/.env.example chatbot-server/.env
-cp financial-agent/.env.example financial-agent/.env
+cp chatbot-server/.env.example chatbot-server/.env   # agent service: chat + financial assistant
 ```
 
 Fill in the required values in each `.env`. To switch chain, change `ENABLED_CHAIN_IDS` (`VITE_ENABLED_CHAIN_IDS` in the frontend) in every service and fill that chain's `CHAIN_<id>_*` values; no code changes are needed. After editing `packages/chains/chain-catalog.json`, run `node scripts/syncChainCatalog.mjs` (`--check` to verify). The frontend uses `VITE_*` variables; server-only secrets belong in the relevant service `.env`.
@@ -67,7 +66,7 @@ npm run build
 
 ## Run services without Docker
 
-Start PostgreSQL and Redis locally first, then use the connection values in `apps/backend/.env` and `financial-agent/.env`.
+Start PostgreSQL and Redis locally first, then use the connection values in `apps/backend/.env` and `chatbot-server/.env`.
 
 Backend:
 
@@ -80,20 +79,12 @@ npm run prisma:seed
 npm run start:dev
 ```
 
-Financial agent:
-
-```bash
-cd financial-agent
-npm ci
-npm run db:generate
-npm run dev
-```
-
-Chatbot server:
+Agent service (chat assistant + financial assistant, one process; the old `financial-agent` service is merged into it):
 
 ```bash
 cd chatbot-server
 npm ci
+npm run db:generate   # Prisma client for the financial assistant's tables (the backend owns migrations)
 npm start
 ```
 
@@ -101,7 +92,7 @@ npm start
 
 - Backend schema: `apps/backend/prisma/schema.prisma`
 - Backend migrations: `apps/backend/prisma/migrations/`
-- Financial-agent schema: `financial-agent/prisma/schema.prisma` (shared PostgreSQL database)
+- Agent service client schema: `chatbot-server/financial/prisma/schema.prisma` (three financial tables only, client generation only; never `db push`/`migrate` with it)
 - Validate/generate backend Prisma Client:
 
   ```bash
@@ -135,4 +126,4 @@ cd ../../chatbot-server && npm test
 cd ../frontend && npm run lint && npm run build
 ```
 
-Health endpoints include `http://localhost:3001/health` and `http://localhost:3003/health` when the corresponding services are running.
+Health endpoints include `http://localhost:3001/health` (backend) and `http://localhost:3002/health` (agent service) when they are running. The agent end-to-end tests run with `scripts/run-e2e.sh`.
