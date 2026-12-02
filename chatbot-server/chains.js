@@ -34,6 +34,7 @@ function loadChains(env = process.env) {
             usdcToken: read('USDC_TOKEN') || entry.defaults.usdcToken || '',
             wethToken: read('WETH_TOKEN') || entry.defaults.wethToken || '',
             uniswapRouter: read('UNISWAP_ROUTER') || entry.defaults.uniswapRouter || '',
+            uniswapQuoter: read('UNISWAP_QUOTER') || entry.defaults.uniswapQuoter || '',
             aavePool: read('AAVE_POOL') || entry.defaults.aavePool || '',
         });
     }

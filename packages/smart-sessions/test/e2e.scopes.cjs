@@ -98,12 +98,13 @@ const { ethers, ss, provider, funder, setup, sendOp, expect, ownerSigner, agentS
     const c = ss.compileScopeSession({ scope: 'uniswap', account, agent: agent.address, salt: ss.randomSalt(), maxAmount: '0.01', budget: '0.015', validUntil: now + 3600, contracts });
     const s = agentSigner(agent, c.permissionId);
     const deadline = BigInt(now + 3000);
-    const swap = (value, pathArr, to) => ({ to: router, value, data: iface.encodeFunctionData('swapExactETHForTokens', [0n, pathArr, to, deadline]) });
+    const swap = (value, pathArr, to, minOut = 1n) => ({ to: router, value, data: iface.encodeFunctionData('swapExactETHForTokens', [minOut, pathArr, to, deadline]) });
     expect('uniswap: owner enables', await enable(owner, account, c), true);
     expect('uniswap: swap 0.01 ETH → USDC to self', await sendOp(account, K, [swap(ethers.parseEther('0.01'), [weth, usdcAddr], account)], s), true);
     expect(`uniswap: account got USDC (${await usdc.balanceOf(account)})`, { ok: (await usdc.balanceOf(account)) > 0n, why: 'balance' }, true);
     expect('[deny] uniswap: output to someone else', await sendOp(account, K, [swap(ethers.parseEther('0.001'), [weth, usdcAddr], '0x000000000000000000000000000000000000dEaD')], s), false);
     expect('[deny] uniswap: 0.02 ETH (per-swap 0.01)', await sendOp(account, K, [swap(ethers.parseEther('0.02'), [weth, usdcAddr], account)], s), false);
+    expect('[deny] uniswap: amountOutMin = 0 (no slippage bound)', await sendOp(account, K, [swap(ethers.parseEther('0.001'), [weth, usdcAddr], account, 0n)], s), false);
     expect('[deny] uniswap: 3-hop path', await sendOp(account, K, [swap(ethers.parseEther('0.001'), [weth, usdcAddr, weth], account)], s), false);
     // non-standard ABI encoding: path offset moved, decoy words at 0xa0/0xc0
     const std = swap(ethers.parseEther('0.001'), [usdcAddr, weth], account).data;
@@ -113,6 +114,36 @@ const { ethers, ss, provider, funder, setup, sendOp, expect, ownerSigner, agentS
     expect('[deny] uniswap: forged path offset (layout pin)', await sendOp(account, K, [{ to: router, value: ethers.parseEther('0.001'), data: forged }], s), false);
     expect('uniswap: 0.005 more (0.015 budget)', await sendOp(account, K, [swap(ethers.parseEther('0.005'), [weth, usdcAddr], account)], s), true);
     expect('[deny] uniswap: 0.001 more (cumulative ETH budget)', await sendOp(account, K, [swap(ethers.parseEther('0.001'), [weth, usdcAddr], account)], s), false);
+  }
+
+  // ---------- uniswap V3 SwapRouter02 (exactInputSingle) ----------
+  {
+    const mocks = require('./fixtures/uniswap-v3-mocks.json');
+    const v3 = await deploy(mocks.MockSwapRouter02, [weth, feed, usdcAddr]);
+    const quoterAddr = await deploy(mocks.MockQuoterV2, [v3]);
+    const call = (tx) => provider.call(tx);
+    expect('detectRouterKind: project mock router', { ok: (await ss.detectRouterKind(call, router)) === 'v2-mock', why: '' }, true);
+    expect('detectRouterKind: SwapRouter02', { ok: (await ss.detectRouterKind(call, v3)) === 'v3', why: '' }, true);
+    const owner = ethers.Wallet.createRandom(); const agent = ethers.Wallet.createRandom();
+    const account = await newAccount(factory, owner);
+    const c = ss.compileScopeSession({ scope: 'uniswap', routerKind: 'v3', account, agent: agent.address, salt: ss.randomSalt(), maxAmount: '0.01', budget: '0.02', validUntil: now + 3600, contracts: { ...contracts, uniswapRouter: v3 } });
+    expect('v3: compiled for exactInputSingle', { ok: c.session.actions[0].actionTargetSelector === ss.SCOPE_SELECTORS.exactInputSingle, why: c.summary.routerKind }, true);
+    const s = agentSigner(agent, c.permissionId);
+    const v3i = new ethers.Interface(mocks.MockSwapRouter02.abi);
+    const quoter = new ethers.Contract(quoterAddr, mocks.MockQuoterV2.abi, provider);
+    const params = (o = {}) => ({ tokenIn: weth, tokenOut: usdcAddr, fee: 3000, recipient: account, amountIn: ethers.parseEther('0.005'), amountOutMinimum: 1n, sqrtPriceLimitX96: 0n, ...o });
+    const swapV3 = (o = {}, value) => { const p = params(o); return { to: v3, value: value ?? p.amountIn, data: v3i.encodeFunctionData('exactInputSingle', [p]) }; };
+    const [quoted] = await quoter.quoteExactInputSingle.staticCall({ tokenIn: weth, tokenOut: usdcAddr, amountIn: ethers.parseEther('0.005'), fee: 3000, sqrtPriceLimitX96: 0n });
+    const minOut = quoted * 9900n / 10000n;
+    expect('v3: owner enables', await enable(owner, account, c), true);
+    expect(`v3: swap 0.005 ETH, min out ${minOut} (quote ${quoted})`, await sendOp(account, K, [swapV3({ amountOutMinimum: minOut })], s), true);
+    expect('[deny] v3: amountOutMinimum = 0', await sendOp(account, K, [swapV3({ amountOutMinimum: 0n })], s), false);
+    expect('[deny] v3: output to someone else', await sendOp(account, K, [swapV3({ recipient: '0x000000000000000000000000000000000000dEaD' })], s), false);
+    expect('[deny] v3: other output token', await sendOp(account, K, [swapV3({ tokenOut: weth })], s), false);
+    expect('[deny] v3: amountIn above per-swap limit', await sendOp(account, K, [swapV3({ amountIn: ethers.parseEther('0.02') })], s), false);
+    expect('[deny] v3: price limit set', await sendOp(account, K, [swapV3({ sqrtPriceLimitX96: 1n })], s), false);
+    await (await new ethers.Contract(v3, mocks.MockSwapRouter02.abi, funder).setExecutionSlippageBps(500n)).wait();
+    expect('[deny] v3: price moved 5% > 1% slippage → swap reverts, nothing lost', await sendOp(account, K, [swapV3({ amountOutMinimum: minOut })], s), false);
   }
 
   // ---------- compiler guards ----------

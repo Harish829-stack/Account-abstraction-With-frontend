@@ -6,6 +6,6 @@ export const {
   installSmartSessionsCall, enableSessionsCall, removeSessionCall, encodeExecute,
   smartSessionsNonceKey, encodeUseSignature, signUserOpHashForSession, checkCallsAgainstSession,
   smartSessionsIface, nexusIface,
-  compileScopeSession, SCOPE_SELECTORS, SCOPE_DEFAULTS,
+  compileScopeSession, SCOPE_SELECTORS, SCOPE_DEFAULTS, detectRouterKind,
 } = cjs;
 export default cjs;

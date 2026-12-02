@@ -17,12 +17,14 @@ const SEL = (() => {
   const i = new Interface([
     'function transfer(address,uint256)', 'function approve(address,uint256)',
     'function deposit(uint256)', 'function swapExactETHForTokens(uint256,address[],address,uint256)',
+    'function exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))',
   ]);
   return {
     transfer: i.getFunction('transfer').selector,
     approve: i.getFunction('approve').selector,
     deposit: i.getFunction('deposit').selector,
     swapExactETHForTokens: i.getFunction('swapExactETHForTokens').selector,
+    exactInputSingle: i.getFunction('exactInputSingle').selector,
   };
 })();
 
@@ -58,6 +60,7 @@ function amountToUnits(scope, value, usdcDecimals) {
  * @param {number} [p.validAfter=0]
  * @param {string[]} [p.recipients]   native: allowed ETH recipients (1..10, required); erc20: allowed USDC
  *                                    recipients (0..10; none = no transfers, only Aave supply)
+ * @param {'v2-mock'|'v3'} [p.routerKind='v2-mock'] uniswap: the project's MockUniswapRouter, or Uniswap V3 SwapRouter02
  * @param {{usdcToken?:string,aavePool?:string,uniswapRouter?:string,wethToken?:string}} [p.contracts]
  */
 function compileScopeSession(p) {
@@ -124,18 +127,38 @@ function compileScopeSession(p) {
     const weth = need('wethToken');
     const usdc = need('usdcToken');
     nativeBudget = budget;
-    // swapExactETHForTokens(amountOutMin, address[] path, to, deadline): pin the ABI layout
-    // (path offset 0x80, length 2) so the path words checked here are the ones the router reads.
-    actions = [{ target: router, selector: SEL.swapExactETHForTokens, policies: [
-      policies.uniAction({ valueLimitPerUse: perTx, rules: [
-        { condition: C.EQUAL, offset: arg(2), ref: 0x80n },
-        { condition: C.EQUAL, offset: arg(3), ref: acct },
-        { condition: C.EQUAL, offset: 0x80n, ref: 2n },
-        { condition: C.EQUAL, offset: 0xa0n, ref: weth },
-        { condition: C.EQUAL, offset: 0xc0n, ref: usdc },
-      ] }),
-      window,
-    ] }];
+    if ((p.routerKind ?? 'v2-mock') === 'v3') {
+      // Uniswap V3 SwapRouter02.exactInputSingle(ExactInputSingleParams): a static struct, so every field is a
+      // fixed word: tokenIn, tokenOut, fee, recipient, amountIn, amountOutMinimum, sqrtPriceLimitX96.
+      actions = [{ target: router, selector: SEL.exactInputSingle, policies: [
+        policies.uniAction({ valueLimitPerUse: perTx, rules: [
+          { condition: C.EQUAL, offset: arg(1), ref: weth },
+          { condition: C.EQUAL, offset: arg(2), ref: usdc },
+          { condition: C.EQUAL, offset: arg(4), ref: acct },
+          { condition: C.LESS_THAN_OR_EQUAL, offset: arg(5), ref: perTx },
+          // A swap must name a minimum output (0 accepts any price); how tight it is, is checked off-chain.
+          { condition: C.GREATER_THAN, offset: arg(6), ref: 0n },
+          { condition: C.EQUAL, offset: arg(7), ref: 0n },
+        ] }),
+        window,
+      ] }];
+    } else if ((p.routerKind ?? 'v2-mock') === 'v2-mock') {
+      // swapExactETHForTokens(amountOutMin, address[] path, to, deadline): pin the ABI layout
+      // (path offset 0x80, length 2) so the path words checked here are the ones the router reads.
+      actions = [{ target: router, selector: SEL.swapExactETHForTokens, policies: [
+        policies.uniAction({ valueLimitPerUse: perTx, rules: [
+          { condition: C.GREATER_THAN, offset: arg(1), ref: 0n },
+          { condition: C.EQUAL, offset: arg(2), ref: 0x80n },
+          { condition: C.EQUAL, offset: arg(3), ref: acct },
+          { condition: C.EQUAL, offset: 0x80n, ref: 2n },
+          { condition: C.EQUAL, offset: 0xa0n, ref: weth },
+          { condition: C.EQUAL, offset: 0xc0n, ref: usdc },
+        ] }),
+        window,
+      ] }];
+    } else {
+      throw new Error(`uniswap: unknown routerKind ${p.routerKind}`);
+    }
   } else {
     throw new Error(`unsupported scope: ${scope}`);
   }
@@ -148,10 +171,26 @@ function compileScopeSession(p) {
   return {
     session,
     permissionId: getPermissionId(session),
-    summary: { scope, perTx: perTx.toString(), budget: budget.toString(), nativeBudget: nativeBudget.toString(), maxUses, validAfter, validUntil,
+    summary: { scope, routerKind: scope === 'uniswap' ? (p.routerKind ?? 'v2-mock') : undefined, perTx: perTx.toString(), budget: budget.toString(), nativeBudget: nativeBudget.toString(), maxUses, validAfter, validUntil,
       recipients: scope === 'native' ? actions.map((a) => a.target) : erc20Recipients,
       requiresProjectPolicy: erc20Recipients.length > 1 },
   };
 }
 
-module.exports = { compileScopeSession, SCOPE_SELECTORS: SEL, SCOPE_DEFAULTS: DEFAULTS };
+/**
+ * Which swap router this is: the project's MockUniswapRouter (has priceFeed()) or a Uniswap V3 SwapRouter02
+ * (has WETH9()). `call` is any eth_call function ({ to, data }) => hex result (reverts must throw or return '0x').
+ */
+async function detectRouterKind(call, router) {
+  const tryCall = async (sig) => {
+    try {
+      const out = await call({ to: router, data: new Interface([`function ${sig} view returns (address)`]).getFunction(sig.split('(')[0]).selector });
+      return typeof out === 'string' && out.length >= 66 && BigInt(out.slice(0, 66)) !== 0n;
+    } catch { return false; }
+  };
+  if (await tryCall('priceFeed()')) return 'v2-mock';
+  if (await tryCall('WETH9()')) return 'v3';
+  throw new Error('uniswapRouter is neither the project MockUniswapRouter nor a Uniswap V3 SwapRouter02');
+}
+
+module.exports = { compileScopeSession, detectRouterKind, SCOPE_SELECTORS: SEL, SCOPE_DEFAULTS: DEFAULTS };

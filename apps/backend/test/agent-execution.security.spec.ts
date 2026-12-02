@@ -69,4 +69,16 @@ describe("independent signer execution policy", () => {
     // No slippage protection: refused.
     expect(() => assertAgentExecution(single(ROUTER, 1n, data(ACCOUNT, 0)), ACCOUNT, "uniswap", "1", contracts)).toThrow();
   });
+
+  it("accepts a Uniswap V3 exactInputSingle only with ETH in = amountIn, USDC out to the account and a minimum", () => {
+    const v3 = new Interface(["function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96))"]);
+    const call = (o: Record<string, unknown>, value = 1000n) => single(ROUTER, value, v3.encodeFunctionData("exactInputSingle", [{
+      tokenIn: WETH, tokenOut: TOKEN, fee: 3000, recipient: ACCOUNT, amountIn: 1000n, amountOutMinimum: 5n, sqrtPriceLimitX96: 0n, ...o }]));
+    expect(() => assertAgentExecution(call({}), ACCOUNT, "uniswap", "1", contracts)).not.toThrow();
+    expect(() => assertAgentExecution(call({ amountOutMinimum: 0n }), ACCOUNT, "uniswap", "1", contracts)).toThrow();
+    expect(() => assertAgentExecution(call({ recipient: RECIPIENT }), ACCOUNT, "uniswap", "1", contracts)).toThrow();
+    expect(() => assertAgentExecution(call({ tokenOut: WETH }), ACCOUNT, "uniswap", "1", contracts)).toThrow();
+    expect(() => assertAgentExecution(call({}, 999n), ACCOUNT, "uniswap", "1", contracts)).toThrow();
+    expect(() => assertAgentExecution(call({ sqrtPriceLimitX96: 1n }), ACCOUNT, "uniswap", "1", contracts)).toThrow();
+  });
 });

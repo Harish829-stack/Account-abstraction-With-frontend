@@ -258,6 +258,7 @@ module.exports = {
   get compileScopeSession() { return require('./scopes.js').compileScopeSession; },
   get SCOPE_SELECTORS() { return require('./scopes.js').SCOPE_SELECTORS; },
   get SCOPE_DEFAULTS() { return require('./scopes.js').SCOPE_DEFAULTS; },
+  get detectRouterKind() { return require('./scopes.js').detectRouterKind; },
   ADDRESSES, DEPLOYED_ON, MODULE_TYPE_VALIDATOR, NATIVE_TRANSFER_SELECTOR, SmartSessionMode, ParamCondition,
   policies, arg, randomSalt, buildSession, getPermissionId,
   installSmartSessionsCall, enableSessionsCall, removeSessionCall, encodeExecute,

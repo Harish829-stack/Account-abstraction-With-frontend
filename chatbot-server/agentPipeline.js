@@ -12,6 +12,7 @@ const ERC20 = new ethers.Interface([
 ]);
 const DEPOSIT = new ethers.Interface(['function deposit(uint256)']);
 const SWAP = new ethers.Interface(['function swapExactETHForTokens(uint256,address[],address,uint256)']);
+const SWAP_V3 = new ethers.Interface(['function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96))']);
 const EXECUTE = new ethers.Interface(['function execute(bytes32 mode, bytes executionCalldata)']);
 const ETH = 'ETH';
 // Injected with a state override during eth_simulateV1: returns BALANCE(calldataload(0)).
@@ -73,9 +74,18 @@ function describeIntent(toolName, callData, { account, usdc, repeat = 1 }) {
         };
     }
     if (toolName === 'uniswap_swap') {
-        const [minOut, path] = SWAP.decodeFunctionData('swapExactETHForTokens', calls[0].data);
         const value = calls[0].value;
-        const out = usdc || path[path.length - 1];
+        let minOut;
+        let out;
+        if (calls[0].data.slice(0, 10).toLowerCase() === SWAP_V3.getFunction('exactInputSingle').selector) {
+            const [p] = SWAP_V3.decodeFunctionData('exactInputSingle', calls[0].data);
+            minOut = p.amountOutMinimum;
+            out = p.tokenOut;
+        } else {
+            const [min, path] = SWAP.decodeFunctionData('swapExactETHForTokens', calls[0].data);
+            minOut = min;
+            out = usdc || path[path.length - 1];
+        }
         return {
             kind: 'swap', asset: ETH, symbol: 'ETH', decimals: 18, amount: value, recipient: null, repeat, minOut,
             total: value * BigInt(repeat), text: times(`Swap ${fmt(value, 18)} ETH for at least ${fmt(minOut, 6)} USDC`),

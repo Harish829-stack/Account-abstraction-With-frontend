@@ -61,15 +61,16 @@ export type AgentScope = 'native' | 'erc20' | 'uniswap';
 export interface CompiledScopeSession {
   session: Session;
   permissionId: Hex;
-  summary: { scope: AgentScope; perTx: string; budget: string; nativeBudget: string; maxUses: number; validAfter: number; validUntil: number; recipients: string[]; requiresProjectPolicy: boolean };
+  summary: { scope: AgentScope; perTx: string; budget: string; nativeBudget: string; maxUses: number; validAfter: number; validUntil: number; recipients: string[]; requiresProjectPolicy: boolean; routerKind?: 'v2-mock' | 'v3' };
 }
 export declare function compileScopeSession(p: {
   scope: AgentScope; account: string; agent: string; salt: Hex; maxAmount: string;
   budget?: string; maxUses?: number; validUntil: number; validAfter?: number; recipients?: string[];
-  usdcDecimals?: number;
+  usdcDecimals?: number; routerKind?: 'v2-mock' | 'v3';
   contracts?: { usdcToken?: string; aavePool?: string; uniswapRouter?: string; wethToken?: string };
 }): CompiledScopeSession;
-export declare const SCOPE_SELECTORS: Readonly<{ transfer: Hex; approve: Hex; deposit: Hex; swapExactETHForTokens: Hex }>;
+export declare const SCOPE_SELECTORS: Readonly<{ transfer: Hex; approve: Hex; deposit: Hex; swapExactETHForTokens: Hex; exactInputSingle: Hex }>;
+export declare function detectRouterKind(call: (tx: { to: string; data: string }) => Promise<string>, router: string): Promise<'v2-mock' | 'v3'>;
 export declare const SCOPE_DEFAULTS: Readonly<{ budgetMultiplier: bigint; maxUses: number; maxNativeRecipients: number; maxErc20Recipients: number; usdcDecimals: number }>;
 
 // ---------- Nexus 1.3.3 accounts (./nexus.js) ----------

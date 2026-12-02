@@ -120,3 +120,13 @@ test('pending actions are single-use, owner-bound and expire', async () => {
     assert.equal((await pending.claim(second.id, owner)).error, 'NOT_FOUND', 'expired entries are gone');
     assert.equal((await pending.claim('not-an-id', owner)).error, 'NOT_FOUND');
 });
+
+test('describeIntent reads the minimum output of a Uniswap V3 exactInputSingle', () => {
+    const v3 = new ethers.Interface(['function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96))']);
+    const WETH = ethers.getAddress('0x00000000000000000000000000000000000000e7');
+    const data = v3.encodeFunctionData('exactInputSingle', [{ tokenIn: WETH, tokenOut: USDC, fee: 3000, recipient: ACCOUNT, amountIn: 10n ** 15n, amountOutMinimum: 2_970000n, sqrtPriceLimitX96: 0n }]);
+    const intent = describeIntent('uniswap_swap', encodeERC7579Single(POOL, 10n ** 15n, data), { account: ACCOUNT, usdc: USDC });
+    assert.equal(intent.minOut, 2_970000n);
+    assert.match(intent.text, /Swap 0.001 ETH for at least 2.97 USDC/);
+    assert.deepEqual(intent.expected[1], { holder: ACCOUNT, asset: USDC, delta: 2_970000n, op: 'gte' });
+});

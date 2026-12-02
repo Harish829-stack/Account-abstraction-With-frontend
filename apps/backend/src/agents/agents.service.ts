@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableE
 import type { Prisma, SessionKey, SmartAccount } from "@prisma/client";
 import { AgentsRepository } from "./agents.repository";
 import { AgentKeysService } from "./agent-keys.service";
+import { jsonRpcCall } from "../common/json-rpc";
 import {
   SMART_SESSIONS_VALIDATOR,
   assertCanonicalContracts,
@@ -39,6 +40,16 @@ export class AgentsService {
     const account = await this.requireOrCreateAccount(input.smartAccountAddress, input.chainId, input.ownerEoa);
     const generated = this.keys.generate(input.smartAccountAddress, input.chainId);
     const contracts = Object.fromEntries(chain.contracts.map((c) => [c.key, c.address]));
+    // Uniswap: the session's allowed call shape depends on the router (project mock vs Uniswap V3 SwapRouter02).
+    let routerKind: "v2-mock" | "v3" | undefined;
+    if (input.scope === "uniswap" && contracts.uniswapRouter) {
+      try {
+        routerKind = await ss.detectRouterKind(async (tx) => (await jsonRpcCall<string>(chain.rpcUrl!, "eth_call", [tx, "latest"])) ?? "0x",
+          contracts.uniswapRouter);
+      } catch (error) {
+        throw new ServiceUnavailableException(error instanceof Error ? error.message : "Swap router is not recognised");
+      }
+    }
     let compiled: ss.CompiledScopeSession;
     try {
       compiled = ss.compileScopeSession({
@@ -52,6 +63,7 @@ export class AgentsService {
         validAfter: input.validAfter || 0,
         validUntil: input.validUntil,
         recipients: input.recipients,
+        routerKind,
         contracts
       });
     } catch (error) {

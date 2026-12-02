@@ -10,6 +10,7 @@ const EXECUTE = new Interface(["function execute(bytes32 mode,bytes executionCal
 const TOKEN = new Interface(["function transfer(address,uint256)", "function approve(address,uint256)"]);
 const DEPOSIT = new Interface(["function deposit(uint256)"]);
 const SWAP = new Interface(["function swapExactETHForTokens(uint256,address[],address,uint256)"]);
+const SWAP_V3 = new Interface(["function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96))"]);
 const ENTRY_POINT = new Interface([
   "function getUserOpHash((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature)) view returns (bytes32)"
 ]);
@@ -65,7 +66,16 @@ export function assertAgentExecution(
         if (same(spender, contracts.aavePool) && approved === deposited && deposited > 0n && deposited <= limit) return;
       }
     }
-    if (scope === "uniswap" && calls.length === 1 && same(calls[0].target, contracts.uniswapRouter)) {
+    if (scope === "uniswap" && calls.length === 1 && same(calls[0].target, contracts.uniswapRouter)
+      && calls[0].data.slice(0, 10).toLowerCase() === SWAP_V3.getFunction("exactInputSingle")!.selector) {
+      // Uniswap V3 SwapRouter02: ETH in (wrapped by the router, so amountIn must equal the ETH sent), USDC out to the account.
+      const [p] = SWAP_V3.decodeFunctionData("exactInputSingle", calls[0].data);
+      if (calls[0].value > 0n && calls[0].value <= parseEther(maxAmount) && p.amountIn === calls[0].value
+        && same(p.tokenIn, contracts.wethToken) && same(p.tokenOut, contracts.usdcToken) && same(p.recipient, account)
+        && p.amountOutMinimum > 0n && p.sqrtPriceLimitX96 === 0n) return;
+    }
+    if (scope === "uniswap" && calls.length === 1 && same(calls[0].target, contracts.uniswapRouter)
+      && calls[0].data.slice(0, 10).toLowerCase() === SWAP.getFunction("swapExactETHForTokens")!.selector) {
       const [amountOutMin, path, recipient, deadline] = SWAP.decodeFunctionData("swapExactETHForTokens", calls[0].data);
       // amountOutMin = 0 accepts any price (sandwich / MEV loss): a swap must carry a real minimum output.
       if (amountOutMin > 0n && calls[0].value > 0n && calls[0].value <= parseEther(maxAmount) && same(recipient, account)

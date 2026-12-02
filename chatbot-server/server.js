@@ -506,6 +506,10 @@ app.post('/api/chat', async (req, res) => {
         }
 
         // 3. Process Tool Call & Validate. Everything the model returned is untrusted input.
+        // One action per message: several tool calls would otherwise run (or be dropped) without the user seeing each.
+        if (responseMessage.tool_calls.length > 1) {
+            return res.json({ reply: 'I can do one action per message. Please ask for each action separately.', ops: [] });
+        }
         const toolCall = responseMessage.tool_calls[0];
         if (!isToolAllowed(config.scope, toolCall.function?.name)) {
             return res.status(400).json({ code: 'ACTION_NOT_ALLOWED', error: 'This assistant is not authorized for that action.' });
@@ -739,8 +743,10 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
                     gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
                 }
 
-                // Token cost uses the cached Chainlink ETH/USD price from the backend; a configured fallback otherwise.
+                // Token cost uses the cached Chainlink ETH/USD price from the backend. Without a fresh price the token
+                // paymaster is not used: pay gas in ETH rather than charge USDC at a guessed rate.
                 const ethPriceUsd = await getEthPriceUsd(requestedChainId);
+                if (ethPriceUsd === null) throw Object.assign(new Error('price unavailable'), { code: 'PRICE_UNAVAILABLE' });
                 const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
 
                 paymasterRoute = await resolvePaymasterRoute({
@@ -757,7 +763,11 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
                 gasNote = paymasterRoute.gasNote || '';
                 console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route}`);
             } catch (routeErr) {
-                return result(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
+                if (routeErr?.code !== 'PRICE_UNAVAILABLE') {
+                    return result(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
+                }
+                paymasterRoute = null;
+                gasNote = 'Gas paid in ETH: no current ETH/USD price for the USDC gas option.';
             }
         } else {
             gasNote = 'Gas paid in native ETH (paymaster not configured).';
@@ -889,6 +899,17 @@ async function buildToolCallData(name, args, { smartAccountAddress, localChain, 
         const usdc = contract('usdcToken');
         if (!router || !weth || !usdc) throw new Error('swaps are not configured on this network');
         const amountInWei = parsePositiveAmount(args.amountIn, 18, config.maxAmount);
+        const kind = await routerKindFor(provider, router);
+        if (kind === 'v3') {
+            // Uniswap V3: quote on-chain with QuoterV2, then bound the output with SWAP_SLIPPAGE_BPS.
+            const quoter = contract('uniswapQuoter');
+            if (!quoter) throw new Error('the Uniswap quoter is not configured on this network');
+            const fee = Number(process.env.UNISWAP_FEE_TIER || 3000);
+            const amountOutMin = await quoteMinOutV3(provider, quoter, { weth, usdc, amountInWei, fee });
+            return encodeERC7579Single(router, amountInWei, SWAP_V3.encodeFunctionData('exactInputSingle', [{
+                tokenIn: weth, tokenOut: usdc, fee, recipient: smartAccountAddress, amountIn: amountInWei, amountOutMinimum: amountOutMin, sqrtPriceLimitX96: 0n
+            }]));
+        }
         const amountOutMin = await quoteMinOut(provider, router, amountInWei);
         const swap = encodeUniswapSwap(weth.toLowerCase(), usdc.toLowerCase(), 3000, smartAccountAddress, amountInWei, amountOutMin, 0n);
         return encodeERC7579Single(router, amountInWei, swap);
@@ -917,6 +938,28 @@ async function buildToolCallData(name, args, { smartAccountAddress, localChain, 
         return encodeERC7579Single(recipient, amount, '0x');
     }
     throw new Error('that action is not supported');
+}
+
+const SWAP_V3 = new ethers.Interface(['function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)']);
+const QUOTER_V2 = new ethers.Interface(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)']);
+const routerKinds = new Map();
+/** Project MockUniswapRouter or Uniswap V3 SwapRouter02 (cached per router; the session was compiled for the same kind). */
+async function routerKindFor(provider, router) {
+    const key = router.toLowerCase();
+    if (!routerKinds.has(key)) routerKinds.set(key, await smartSessions.detectRouterKind((tx) => provider.call(tx), router));
+    return routerKinds.get(key);
+}
+
+/** QuoterV2.quoteExactInputSingle (an eth_call; the quoter reverts internally to return the result). */
+async function quoteMinOutV3(provider, quoter, { weth, usdc, amountInWei, fee }) {
+    try {
+        const out = await provider.call({ to: quoter, data: QUOTER_V2.encodeFunctionData('quoteExactInputSingle', [{ tokenIn: weth, tokenOut: usdc, amountIn: amountInWei, fee, sqrtPriceLimitX96: 0n }]) });
+        const [amountOut] = QUOTER_V2.decodeFunctionResult('quoteExactInputSingle', out);
+        if (amountOut <= 0n) throw new Error('empty quote');
+        return minOutAfterSlippage(amountOut, Number(process.env.SWAP_SLIPPAGE_BPS || 100));
+    } catch {
+        throw new Error('a current swap quote is not available, so the swap was not sent');
+    }
 }
 
 /**
@@ -959,15 +1002,19 @@ async function getBackendChainInfo(chainId) {
     }
 }
 
-/** ETH/USD for paymaster routing: backend's cached Chainlink price, else ETH_PRICE_USD_FALLBACK. */
+/**
+ * ETH/USD for paymaster routing: the backend's cached Chainlink price, only if fresh. Returns null otherwise; the
+ * token paymaster is then skipped (gas paid in ETH) instead of charging USDC at a guessed rate.
+ */
 async function getEthPriceUsd(chainId) {
     try {
         const market = await agentStoreRequest('get', `/market/${Number(chainId)}`);
         const price = Number(market?.ethPriceUsd);
-        if (Number.isFinite(price) && price > 0) return price;
-    } catch { /* fall through */ }
-    const fallback = Number(process.env.ETH_PRICE_USD_FALLBACK || 2500);
-    return Number.isFinite(fallback) && fallback > 0 ? fallback : 2500;
+        const updatedAt = market?.priceUpdatedAt ? new Date(market.priceUpdatedAt).getTime() : NaN;
+        const maxAgeMs = Number(process.env.PRICE_FEED_MAX_AGE_SECONDS || 3 * 60 * 60) * 1000;
+        if (Number.isFinite(price) && price > 0 && Number.isFinite(updatedAt) && Date.now() - updatedAt <= maxAgeMs) return price;
+    } catch { /* treated as unavailable */ }
+    return null;
 }
 
 function createUserRateLimiter(perMinute) {
