@@ -270,12 +270,13 @@ export const ChatbotProvider = ({ children }) => {
         setIsChatLoading(true);
 
         try {
+            // One key per message: a retried request returns the first answer instead of acting twice.
             const res = await axios.post(`${CHATBOT_API_URL}/api/chat`, {
                 message: messageText,
                 smartAccountAddress,
                 agentAddress: activeAgentAddress,
                 chainId: chainId ? chainId.toString() : String(getDefaultChainId())
-            });
+            }, { headers: { "Idempotency-Key": crypto.randomUUID() } });
             
             const aiMsg = {
                 role: "agent",
@@ -314,10 +315,11 @@ export const ChatbotProvider = ({ children }) => {
         markResolved(decision === "confirm" ? "confirming" : "cancelling");
         setIsChatLoading(true);
         try {
+            // Same key for the same decision on the same action: a double click or retry cannot send twice.
             const res = await axios.post(`${CHATBOT_API_URL}/api/chat/actions/${actionId}/${decision}`, {
                 smartAccountAddress,
                 chainId: chainId ? chainId.toString() : String(getDefaultChainId())
-            });
+            }, { headers: { "Idempotency-Key": `${decision}-${actionId}` } });
             markResolved(decision === "confirm" ? "confirmed" : "cancelled");
             (res.data.ops || []).forEach((op) => {
                 if (op.opHash) trackOp(op.opHash, `${activeAgent?.name || "AI Agent"} Operation ${op.iteration || ""}`.trim(), { tags: op.tags });

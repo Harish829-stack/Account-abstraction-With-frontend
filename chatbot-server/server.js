@@ -20,8 +20,6 @@ const smartSessions = require('@aa/smart-sessions');
 const { getStubSignature } = require('./stubSignature');
 const {
     MAX_MESSAGE_CHARS,
-    createIdempotencyStore,
-    createKeyedLock,
     createProviderCache,
     minOutAfterSlippage,
     parsePositiveAmount,
@@ -33,7 +31,7 @@ const { createAuthMiddleware, getAuthorization } = require('../packages/server-a
 
 const { loadChains } = require('./chains');
 const { describeIntent, simulateExecution, decideTier, publicPreview } = require('./agentPipeline');
-const { createMemoryStore } = require('./kvStore');
+const { createStore, createLock, createIdempotency, LockBusyError } = require('./kvStore');
 const { createPendingActions } = require('./pendingActions');
 
 const chainRegistry = loadChains();
@@ -91,7 +89,7 @@ const createRateLimiter = () => {
 app.use(cors({
     origin: parseCorsOrigins(),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key']
 }));
 app.options('/{*splat}', cors());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
@@ -112,10 +110,26 @@ app.use('/api', (req, res, next) => {
 // Bounded model calls: a hung LLM request must not hold the HTTP request (and the account lock) forever.
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: Number(process.env.GROQ_TIMEOUT_MS || 30000), maxRetries: 1 });
 const providerFor = createProviderCache();
-const withAccountLock = createKeyedLock();
-const idempotency = createIdempotencyStore();
-// Pending confirmations and the recipients each assistant has already paid.
-const kv = createMemoryStore();
+// Shared state: Redis when REDIS_URL is set (several replicas, restarts), memory otherwise.
+const kv = createStore();
+const withAccountLock = createLock(kv, { ttlMs: 30_000, waitMs: Number(process.env.ACCOUNT_LOCK_WAIT_MS || 15_000) });
+const idempotency = createIdempotency(kv);
+
+/**
+ * Idempotency-Key header (8-128 chars of [A-Za-z0-9_-]), scoped to the signed-in wallet and chain. Returns either a
+ * stored/in-progress response to send as-is, or finish/abandon callbacks for this request.
+ */
+async function beginIdempotent(req, chainId) {
+    const header = req.get('idempotency-key');
+    const noop = { finish: async () => {}, abandon: async () => {} };
+    if (typeof header !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(header)) return noop;
+    const key = `${String(req.auth?.address).toLowerCase()}|${chainId}|${req.path}|${header}`;
+    const state = await idempotency.begin(key);
+    if (state.done) return { response: state.done };
+    if (state.inProgress) return { response: { status: 409, body: { code: 'IN_PROGRESS', error: 'This request is already being processed.' } } };
+    return { finish: (status, body) => idempotency.finish(key, status, body).catch(() => {}), abandon: () => idempotency.abandon(key).catch(() => {}) };
+}
+// Pending confirmations and the recipients each assistant has already paid (same shared store).
 const pendingActions = createPendingActions(kv);
 const agentStoreApiUrl = (process.env.AGENT_STORE_API_URL || process.env.CONFIG_API_URL || '').replace(/\/$/, '');
 const defaultChainId = chainRegistry.defaultChainId;
@@ -451,26 +465,19 @@ app.post('/api/chat', async (req, res) => {
     }
 
     // Retried requests (double click, network blip) must not send the transaction twice.
-    const idempotencyKey = typeof req.get('idempotency-key') === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(req.get('idempotency-key'))
-        ? `${req.auth?.address}|${requestedChainId}|${req.get('idempotency-key')}` : null;
-    if (idempotencyKey) {
-        const previous = idempotency.get(idempotencyKey);
-        if (previous) return res.status(previous.status).json(previous.body);
-    }
-    if (idempotencyKey) {
-        // Claim the key now, so a concurrent duplicate is refused instead of sending a second transaction.
-        idempotency.set(idempotencyKey, { status: 409, body: { code: 'IN_PROGRESS', error: 'This request is already being processed.' } });
-        res.on('finish', () => {
-            if (res.statusCode >= 500 || idempotency.get(idempotencyKey)?.status === 409) idempotency.delete(idempotencyKey);
-        });
-    }
-    const reply = (status, body) => {
-        if (idempotencyKey && status < 500) idempotency.set(idempotencyKey, { status, body });
+    const idem = await beginIdempotent(req, requestedChainId);
+    if (idem.response) return res.status(idem.response.status).json(idem.response.body);
+    let recorded = false;
+    const reply = async (status, body) => {
+        recorded = true;
+        await idem.finish(status, body);
         return res.status(status).json(body);
     };
+    // Any response not sent through reply() (plain answers, validation errors, crashes) releases the key for a retry.
+    res.on('close', () => { if (!recorded) idem.abandon(); });
 
     const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress });
-    if (loaded.error) return res.status(loaded.error.status).json(loaded.error.body);
+    if (loaded.error) return reply(loaded.error.status, loaded.error.body);
     const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
 
     try {
@@ -588,15 +595,20 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
     const requestedChainId = Number(chainId || defaultChainId);
     const localChain = chainRegistry.get(requestedChainId);
     if (!localChain) return res.status(400).json({ code: 'WRONG_NETWORK', error: `Chain ${requestedChainId} is not enabled.` });
+    // A retried confirm (network blip) returns the first result instead of "already used".
+    const idem = await beginIdempotent(req, requestedChainId);
+    if (idem.response) return res.status(idem.response.status).json(idem.response.body);
+    const send = async (status, body) => { await idem.finish(status, body); return res.status(status).json(body); };
     const claimed = await pendingActions.claim(req.params.id, { userAddress: req.auth.address, smartAccountAddress, chainId: requestedChainId });
     if (claimed.error) {
         const [status, error] = PENDING_ERRORS[claimed.error];
+        await idem.abandon();
         return res.status(status).json({ code: claimed.error, error });
     }
     const action = claimed.action;
     try {
         const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress: action.agentAddress });
-        if (loaded.error) return res.status(loaded.error.status).json(loaded.error.body);
+        if (loaded.error) return send(loaded.error.status, loaded.error.body);
         const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
         const intent = describeIntent(action.toolName, action.callData, {
             account: smartAccountAddress, usdc: localChain.usdcToken || activeChainInfo?.contracts?.usdcToken, repeat: action.repeatCount
@@ -605,17 +617,23 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
             entryPoint: smartSessions.ADDRESSES.ENTRY_POINT_V07, expected: intent.expected, repeat: action.repeatCount });
         const preview = publicPreview(intent, simulation);
         if (simulation.reverted || simulation.mismatches?.length) {
-            return res.json({ reply: `I checked again before sending and it would not go through${simulation.reason ? `: ${simulation.reason}` : ''}. Nothing was sent.`, ops: [], preview });
+            return send(200, { reply: `I checked again before sending and it would not go through${simulation.reason ? `: ${simulation.reason}` : ''}. Nothing was sent.`, ops: [], preview });
         }
         const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData: action.callData, localChain,
             activeChainInfo, bundlerUrl, repeatCount: action.repeatCount, operationTags: TOOL_ACTION_TAGS[action.toolName] || [ActionTag.FULL_SYNC] });
+        if (outcome.status === 409 && outcome.body?.code === 'ACCOUNT_BUSY') {
+            // Nothing was sent: keep the confirmation usable once the running action finishes.
+            await pendingActions.restore(action);
+            await idem.abandon();
+            return res.status(409).json(outcome.body);
+        }
         if (outcome.status < 300 && intent.recipient) {
             await kv.sadd(`paid-recipients:${requestedChainId}:${smartAccountAddress.toLowerCase()}:${action.agentAddress}`, intent.recipient.toLowerCase());
         }
-        return res.status(outcome.status).json({ ...outcome.body, preview });
+        return send(outcome.status, { ...outcome.body, preview });
     } catch (error) {
         console.error('[Chat] Confirmed action failed.');
-        return res.status(500).json(toPublicError(error));
+        return send(500, toPublicError(error));
     }
 });
 
@@ -681,7 +699,8 @@ async function loadAgentContext({ requestedChainId, localChain, smartAccountAddr
  */
 async function executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags }) {
     const result = (status, body) => ({ status, body });
-    return withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
+    try {
+    return await withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
         const sessionInfo = { validatorType: 'smart-sessions', permissionId: config.permissionId };
         const entryPoint = new ethers.Contract(
             smartSessions.ADDRESSES.ENTRY_POINT_V07,
@@ -807,6 +826,10 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
             ops: opsResults
         });
     });
+    } catch (error) {
+        if (error instanceof LockBusyError) return result(409, { code: error.code, error: error.message });
+        throw error;
+    }
 }
 
 /** Approved recipients as a short sentence for tool descriptions (the model must pick one of them). */

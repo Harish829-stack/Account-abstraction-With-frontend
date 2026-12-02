@@ -33,6 +33,11 @@ function createPendingActions(store, ttlMs = TTL_MS) {
             }
             return { action };
         },
+        /** Puts a claimed action back (e.g. the account was busy and nothing was sent), keeping its original expiry. */
+        async restore(action) {
+            const remaining = action.expiresAt - Date.now();
+            if (remaining > 0) await store.set(key(action.id), JSON.stringify(action), remaining);
+        },
         async cancel(id, owner) {
             const result = await this.claim(id, owner);
             return result.error ? result : { cancelled: true };

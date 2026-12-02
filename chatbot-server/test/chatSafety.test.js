@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ethers } = require('ethers');
 const {
-    createIdempotencyStore, createKeyedLock, createProviderCache, minOutAfterSlippage,
+    createProviderCache, minOutAfterSlippage,
     parsePositiveAmount, parseRecipient, parseRepeat
 } = require('../chatSafety');
 
@@ -34,29 +34,6 @@ test('slippage floor', () => {
     assert.equal(minOutAfterSlippage(1_000_000n, 100), 990_000n);
     assert.equal(minOutAfterSlippage(1_000_000n, 0), 1_000_000n);
     assert.equal(minOutAfterSlippage(1_000_000n, 99_999), 500_000n); // capped at 50%
-});
-
-test('keyed lock serialises work per account but not across accounts', async () => {
-    const lock = createKeyedLock();
-    const order = [];
-    const slow = (key, label, ms) => lock(key, async () => { order.push(`${label}:start`); await new Promise((r) => setTimeout(r, ms)); order.push(`${label}:end`); });
-    await Promise.all([slow('a', 'a1', 30), slow('a', 'a2', 1), slow('b', 'b1', 1)]);
-    assert.ok(order.indexOf('a1:end') < order.indexOf('a2:start'));
-    assert.ok(order.indexOf('b1:start') < order.indexOf('a1:end'));
-});
-
-test('a failing job releases the lock', async () => {
-    const lock = createKeyedLock();
-    await assert.rejects(lock('a', async () => { throw new Error('boom'); }));
-    assert.equal(await lock('a', async () => 'ok'), 'ok');
-});
-
-test('idempotency store returns the first result and expires', async () => {
-    const store = createIdempotencyStore(20);
-    store.set('k', { status: 200, body: { ok: 1 } });
-    assert.deepEqual(store.get('k'), { status: 200, body: { ok: 1 } });
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(store.get('k'), undefined);
 });
 
 test('one provider per RPC URL, and only http(s)', () => {

@@ -56,51 +56,6 @@ function minOutAfterSlippage(expectedOut, slippageBps) {
     return (expectedOut * (10000n - bps)) / 10000n;
 }
 
-/**
- * Serialises work per key (one smart account): two concurrent chats for the same account would otherwise read the
- * same EntryPoint nonce and one operation would fail or replace the other.
- */
-function createKeyedLock() {
-    const tails = new Map();
-    return async function withLock(key, fn) {
-        const previous = tails.get(key) || Promise.resolve();
-        let release;
-        const current = new Promise((resolve) => { release = resolve; });
-        const tail = previous.then(() => current);
-        tails.set(key, tail);
-        await previous;
-        try {
-            return await fn();
-        } finally {
-            release();
-            if (tails.get(key) === tail) tails.delete(key);
-        }
-    };
-}
-
-/**
- * Short-lived memory of results by Idempotency-Key, so a retried request (network blip, double click) returns the
- * first result instead of sending the transaction again. Keys are scoped to the caller.
- */
-function createIdempotencyStore(ttlMs = 10 * 60_000, max = 5000) {
-    const entries = new Map();
-    return {
-        get(key) {
-            const hit = entries.get(key);
-            if (!hit) return undefined;
-            if (hit.expiresAt < Date.now()) { entries.delete(key); return undefined; }
-            return hit.value;
-        },
-        set(key, value) {
-            if (entries.size >= max) entries.delete(entries.keys().next().value);
-            entries.set(key, { value, expiresAt: Date.now() + ttlMs });
-        },
-        delete(key) {
-            entries.delete(key);
-        }
-    };
-}
-
 /** One JSON-RPC provider per URL (static network: no chain-id round trip per call, no leaked WebSocket per request). */
 function createProviderCache() {
     const providers = new Map();
@@ -119,8 +74,6 @@ function createProviderCache() {
 module.exports = {
     MAX_MESSAGE_CHARS,
     MAX_REPEAT,
-    createIdempotencyStore,
-    createKeyedLock,
     createProviderCache,
     minOutAfterSlippage,
     parsePositiveAmount,
