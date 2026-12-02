@@ -38,7 +38,7 @@ export class AgentsService {
     const now = Math.floor(Date.now() / 1000);
     if (!input.validUntil || input.validUntil <= now) throw new BadRequestException("validUntil must be in the future");
     const account = await this.requireOrCreateAccount(input.smartAccountAddress, input.chainId, input.ownerEoa);
-    const generated = this.keys.generate(input.smartAccountAddress, input.chainId);
+    const generated = await this.keys.createKey(input.smartAccountAddress, input.chainId);
     const contracts = Object.fromEntries(chain.contracts.map((c) => [c.key, c.address]));
     // Uniswap: the session's allowed call shape depends on the router (project mock vs Uniswap V3 SwapRouter02).
     let routerKind: "v2-mock" | "v3" | undefined;

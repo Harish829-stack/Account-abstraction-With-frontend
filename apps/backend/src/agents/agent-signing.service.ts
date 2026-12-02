@@ -220,7 +220,8 @@ export class AgentSigningService {
     const paused = await this.controls.checkAnomalies(chainId, accountAddress);
     if (paused) throw new AgentsPausedException("account", paused);
     const hash = await this.userOpHash(chain.rpcUrl, entryPoint, input);
-    const wallet = this.keys.unlock(agent.privateKey, accountAddress, chainId, agentAddress);
+    // Local AES, KMS envelope or KMS-held key (AGENT_KEY_PROVIDER); the private key never reaches this code for KMS signing.
+    const wallet = await this.keys.signerFor(agent.privateKey, accountAddress, chainId, agentAddress);
     // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
     return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)), userOpHash: hash };
   }

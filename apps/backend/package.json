@@ -18,6 +18,7 @@
   "dependencies": {
     "@aa/action-tags": "file:../../packages/action-tags",
     "@aa/smart-sessions": "file:../../packages/smart-sessions",
+    "@aws-sdk/client-kms": "^3.1183.0",
     "@nestjs/common": "^11.1.6",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.1.6",
