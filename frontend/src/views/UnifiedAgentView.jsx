@@ -130,9 +130,9 @@ const formatExpiry = (validUntil) => {
 
 function CreateAssistantStep({ onCreate, isCreating }) {
   const [scopesConfig, setScopesConfig] = useState({
-    native: { enabled: false, limit: "0.01", recipients: "" },
-    uniswap: { enabled: true, limit: "0.01" },
-    erc20: { enabled: false, limit: "10", recipients: "" }
+    native: { enabled: false, limit: "0.01", budget: "", maxUses: "", recipients: "" },
+    uniswap: { enabled: true, limit: "0.01", budget: "", maxUses: "" },
+    erc20: { enabled: false, limit: "10", budget: "", maxUses: "", recipients: "" }
   });
   const [validityDays, setValidityDays] = useState(DEFAULT_AGENT_VALIDITY_DAYS);
   const [assistantName, setAssistantName] = useState("");
@@ -149,6 +149,10 @@ function CreateAssistantStep({ onCreate, isCreating }) {
       ...prev,
       [id]: { ...prev[id], limit: val }
     }));
+  };
+
+  const handleFieldChange = (id, field, val) => {
+    setScopesConfig(prev => ({ ...prev, [id]: { ...prev[id], [field]: val } }));
   };
 
   const handleRecipientsChange = (id, val) => {
@@ -176,6 +180,8 @@ function CreateAssistantStep({ onCreate, isCreating }) {
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'space-between', 
+                flexWrap: 'wrap',
+                rowGap: '12px',
                 padding: '14px 16px',
                 borderRadius: '14px', 
                 border: config.enabled ? '1px solid #00f59b' : '1px solid rgba(255, 255, 255, 0.08)',
@@ -245,6 +251,37 @@ function CreateAssistantStep({ onCreate, isCreating }) {
                   }}>
                     {s.id === 'erc20' ? 'USDC' : 'ETH'}
                   </span>
+                </div>
+              )}
+
+              {config.enabled && (
+                <div style={{ display: 'flex', gap: '12px', flexBasis: '100%', flexWrap: 'wrap' }}>
+                  {[
+                    { field: 'budget', label: `Total budget (${s.id === 'erc20' ? 'USDC' : 'ETH'})`, placeholder: `Default: 10 × limit`, step: 'any' },
+                    { field: 'maxUses', label: 'Max operations', placeholder: 'Default: 50', step: '1' }
+                  ].map((f) => (
+                    <label key={f.field} style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#9ca3af', flex: '1 1 160px' }}>
+                      {f.label}
+                      <input
+                        type="number"
+                        min="0"
+                        step={f.step}
+                        value={config[f.field]}
+                        onChange={(e) => handleFieldChange(s.id, f.field, e.target.value)}
+                        placeholder={f.placeholder}
+                        style={{
+                          padding: '8px 12px',
+                          fontSize: '13px',
+                          fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                          backgroundColor: 'rgba(7, 9, 14, 0.85)',
+                          color: '#ffffff',
+                          border: '1px solid rgba(255, 255, 255, 0.15)',
+                          borderRadius: '8px',
+                          outline: 'none'
+                        }}
+                      />
+                    </label>
+                  ))}
                 </div>
               )}
             </div>
@@ -830,6 +867,26 @@ export default function UnifiedAgentView() {
             toast.error("You already have an assistant with that name. Choose a different name.");
             return;
         }
+        for (const scope of selectedScopes) {
+            const cfg = scopesConfig[scope.id];
+            const limitNum = Number(cfg.limit);
+            const budgetRaw = String(cfg.budget ?? "").trim();
+            const usesRaw = String(cfg.maxUses ?? "").trim();
+            if (budgetRaw !== "") {
+                const budgetNum = Number(budgetRaw);
+                if (!Number.isFinite(budgetNum) || budgetNum <= 0 || budgetNum < limitNum) {
+                    toast.error(`${scope.name}: total budget must be a positive number and at least the per-transaction limit.`);
+                    return;
+                }
+            }
+            if (usesRaw !== "") {
+                const usesNum = Number(usesRaw);
+                if (!Number.isInteger(usesNum) || usesNum < 1) {
+                    toast.error(`${scope.name}: max operations must be a whole number of at least 1.`);
+                    return;
+                }
+            }
+        }
         const groupId = crypto.randomUUID();
 
         const recipients = parseRecipients(scopesConfig.native?.recipients);
@@ -875,6 +932,8 @@ export default function UnifiedAgentView() {
                 const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, assistantName, {
                     groupId,
                     validUntil,
+                    budget: String(scopesConfig[scope.id].budget ?? "").trim() || undefined,
+                    maxUses: String(scopesConfig[scope.id].maxUses ?? "").trim() ? Number(scopesConfig[scope.id].maxUses) : undefined,
                     recipients: scope.id === 'native' ? recipients : scope.id === 'erc20' ? usdcRecipients : undefined
                 });
                 if (!isSmartSessionAgent(agent) || !agent.enableCall?.data) {
