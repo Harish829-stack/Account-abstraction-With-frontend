@@ -14,7 +14,7 @@ export const useChatbotContext = () => useContext(ChatbotContext);
 const normalizeAddress = (address) => address ? address.toLowerCase() : "";
 
 export const ChatbotProvider = ({ children }) => {
-    const { smartAccountAddress, eoaAddress, chainId, trackOp } = useAppContext();
+    const { smartAccountAddress, eoaAddress, chainId, trackOp, agentsVersion } = useAppContext();
     const [agents, setAgents] = useState([]);
     const [activeAgentAddress, setActiveAgentAddress] = useState("");
     const [messagesByAgent, setMessagesByAgent] = useState({});
@@ -218,6 +218,12 @@ export const ChatbotProvider = ({ children }) => {
     useEffect(() => {
         void refreshAgents();
     }, [refreshAgents]);
+
+    // The backend pushes account.updated when assistants change (created, authorized, revoked, paused, a decision
+    // was made); the list and limits are stored in the database, so this is one database read, no chain read.
+    useEffect(() => {
+        if (agentsVersion > 0) void refreshAgents();
+    }, [agentsVersion, refreshAgents]);
 
     /**
      * Smart Sessions agent: the backend generates the key and compiles the scope into an on-chain

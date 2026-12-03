@@ -895,9 +895,8 @@ export const AppProvider = ({ children }) => {
       }
       if (needs.has('history') || needs.has('all')) jobs.push(actions.fetchRecentOps(smartAccountAddress));
       if (needs.has('agents') || needs.has('all')) {
+        // Assistants and their limits are stored in the backend database; the chatbot context re-reads them on this.
         setAgentsVersion((value) => value + 1);
-        // The assistant list lives in the account's session module; re-read it only when assistants changed.
-        jobs.push(actions.refreshInstalledModules(smartAccountAddress, providerRef.current, null, { force: true }));
       }
       await Promise.allSettled(jobs);
       setRefreshTrigger((value) => value + 1);
