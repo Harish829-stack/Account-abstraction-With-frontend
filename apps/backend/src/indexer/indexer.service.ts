@@ -7,6 +7,7 @@ import { webhookPath } from "../common/webhook-path";
 import { EventBus } from "../events/event-bus";
 import { isWebhookIngestEnabled } from "../webhooks/webhook.config";
 import { IndexerRepository } from "./indexer.repository";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import type { CatchUpReport, IndexerPollSummary, RpcLog, ScanRangeResult } from "./indexer.types";
 
 const USER_OPERATION_EVENT_TOPIC = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f";
@@ -85,6 +86,7 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
       skippedLogs: 0
     };
     if (this.isIndexing) return summary;
+    if (!getDependencyGate().allow("db")) return summary;
 
     this.isIndexing = true;
     this.lastPollAt = Date.now();
@@ -96,6 +98,7 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
       }
 
       const chains = await this.indexerRepository.listIndexableChains();
+      getDependencyGate().success("db");
       for (const chain of chains) {
         summary.scannedChains += 1;
         try {
@@ -108,6 +111,11 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Indexer failed for chain ${chain.chainId}: ${(error as Error).message}`);
         }
       }
+    } catch (error) {
+      // A database outage trips the shared gate so every worker backs off together; anything else is logged once.
+      if (isInfraError(error)) getDependencyGate().failure("db", error);
+      summary.errors += 1;
+      this.logger.warn(`Indexer poll failed: ${(error as Error).message}`);
     } finally {
       this.isIndexing = false;
     }

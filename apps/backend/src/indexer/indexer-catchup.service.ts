@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { IndexerService } from "./indexer.service";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import type { CatchUpReport } from "./indexer.types";
 
 /**
@@ -35,9 +36,11 @@ export class IndexerCatchUpService implements OnModuleInit, OnModuleDestroy {
 
   async run(): Promise<CatchUpReport[]> {
     if (this.running) return this.last?.reports ?? [];
+    if (!getDependencyGate().allow("db")) return this.last?.reports ?? [];
     this.running = true;
     try {
       const reports = await this.indexer.catchUp(this.budgetMs);
+      getDependencyGate().success("db");
       this.last = { at: new Date().toISOString(), reports };
       for (const report of reports) {
         if (report.indexedOps > 0) this.logger.log(`Catch-up on chain ${report.chainId} recovered ${report.indexedOps} operation(s)`);
@@ -45,6 +48,7 @@ export class IndexerCatchUpService implements OnModuleInit, OnModuleDestroy {
       }
       return reports;
     } catch (error) {
+      if (isInfraError(error)) getDependencyGate().failure("db", error);
       this.logger.warn(`Catch-up run failed: ${(error as Error).message}`);
       return [];
     } finally {

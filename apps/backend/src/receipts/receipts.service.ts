@@ -6,6 +6,7 @@ import { parseUserOperationEventSuccess, USER_OPERATION_EVENT_TOPIC } from "../c
 import { EventBus } from "../events/event-bus";
 import { ReceiptsRepository } from "./receipts.repository";
 import type { ReceiptPollSummary, UserOperationReceiptResult } from "./receipts.types";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { LogThrottle, throttled } from "../common/log-throttle";
 
 type PendingUserOperation = UserOperation & { smartAccount: SmartAccount; chain: Chain };
@@ -76,10 +77,12 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
   async pollOnce(now = new Date()): Promise<ReceiptPollSummary> {
     const summary: ReceiptPollSummary = { scanned: 0, confirmed: 0, reverted: 0, dropped: 0, pending: 0 };
     if (this.isPolling) return summary;
+    if (!getDependencyGate().allow("db")) return summary;
 
     this.isPolling = true;
     try {
       const ops = await this.receiptsRepository.listDue(this.batchSize, now);
+      getDependencyGate().success("db");
       this.pollFailures.reset("poll");
       for (const op of ops) {
         if (!(await this.receiptsRepository.lease(op.hash, this.leaseMs, now).catch(() => false))) continue;
@@ -95,6 +98,7 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
         }
       }
     } catch (error) {
+      if (isInfraError(error)) getDependencyGate().failure("db", error);
       throttled(this.pollFailures, "poll", `Receipt poll failed: ${(error as Error).message}`, (line) => this.logger.warn(line));
     } finally {
       this.isPolling = false;

@@ -15,6 +15,7 @@ import {
   type WebhookKind
 } from "./webhook-kinds";
 import { WebhookRegistryRepository, type PendingAccount, type ProviderWebhookRow } from "./webhook-registry.repository";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { alchemyNetworkFor, loadWebhookConfig, type WebhookConfig } from "./webhook.config";
 
 export interface ReconcileSummary {
@@ -99,9 +100,11 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
   async reconcile(now = Date.now()): Promise<ReconcileSummary> {
     const summary: ReconcileSummary = { chains: 0, subscribed: 0, created: 0, replaced: 0, failures: 0, skipped: 0 };
     if (!this.config.manage || this.running) return summary;
+    if (!getDependencyGate().allow("db")) return summary;
     this.running = true;
     try {
       const chainIds = (await this.registry.listActiveChainIds()).filter((chainId) => alchemyNetworkFor(chainId) !== undefined);
+      getDependencyGate().success("db");
       for (const chainId of chainIds) {
         summary.chains += 1;
         const touched = new Map<number, string>();
@@ -133,6 +136,10 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
           if (result.failed > 0) this.logger.warn(`Initial refresh failed for ${result.failed} account(s) on chain ${chainId}; the backup poll and the next webhook event will refresh them`);
         }
       }
+    } catch (error) {
+      if (isInfraError(error)) getDependencyGate().failure("db", error);
+      summary.failures += 1;
+      this.logger.warn(`Webhook reconcile pass failed: ${(error as Error).message}`);
     } finally {
       this.running = false;
       this.last = { at: new Date().toISOString(), summary };

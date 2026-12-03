@@ -3,6 +3,7 @@ import { setWebhookPathReachable, webhookPath } from "../common/webhook-path";
 import { IndexerService } from "../indexer/indexer.service";
 import { WebhookAccountRefresher } from "./webhook-account-refresher.service";
 import { WebhookRegistryRepository } from "./webhook-registry.repository";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { loadWebhookConfig, type WebhookConfig } from "./webhook.config";
 
 export const HEARTBEAT_NAME = "webhook-receiver";
@@ -85,9 +86,13 @@ export class WebhookHealthService implements OnModuleInit, OnModuleDestroy {
   }
 
   async beat(): Promise<void> {
+    const gate = getDependencyGate();
+    if (!gate.allow("db")) return;
     try {
       await this.registry.beat(HEARTBEAT_NAME);
+      gate.success("db");
     } catch (error) {
+      if (isInfraError(error)) gate.failure("db", error);
       this.logger.warn(`Heartbeat failed: ${(error as Error).message}`);
     }
   }

@@ -4,6 +4,7 @@ import { sanitizeRpcMessage } from "../common/rpc";
 import { WebhookAccountRefresher } from "./webhook-account-refresher.service";
 import { WebhookRegistryRepository } from "./webhook-registry.repository";
 import { loadWebhookConfig, type WebhookConfig } from "./webhook.config";
+import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { WebhookRepository } from "./webhook.repository";
 
 interface ClaimedEvent {
@@ -65,11 +66,16 @@ export class WebhookProcessor implements OnModuleInit, OnModuleDestroy {
 
   private async tick(): Promise<void> {
     if (this.running) return;
+    // Postgres down: skip the tick entirely until the shared gate lets a probe through.
+    if (!getDependencyGate().allow("db")) return;
     this.running = true;
     try {
       await this.processDue();
       await this.purgeOld();
+      getDependencyGate().success("db");
     } catch (error) {
+      if (isInfraError(error)) getDependencyGate().failure("db", error);
+      else getDependencyGate().success("db");
       this.logger.warn(`Webhook worker tick failed: ${(error as Error).message}`);
     } finally {
       this.running = false;

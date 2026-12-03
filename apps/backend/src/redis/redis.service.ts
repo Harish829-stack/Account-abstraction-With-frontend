@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy, ServiceUnavailableException } from "@nestjs/common";
 import Redis from "ioredis";
 import { LogThrottle, throttled } from "../common/log-throttle";
+import { getDependencyGate } from "../common/dependency-gate";
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
@@ -13,9 +14,13 @@ export class RedisService implements OnModuleDestroy {
     const redisUrl = process.env.REDIS_URL;
     this.client = this.createClient(redisUrl);
     this.client?.on("error", (error) => {
+      getDependencyGate().failure("redis", error);
       throttled(this.outages, "connection", `Redis connection error: ${error.message}`, (line) => this.logger.warn(line));
     });
-    this.client?.on("ready", () => this.outages.reset("connection"));
+    this.client?.on("ready", () => {
+      this.outages.reset("connection");
+      getDependencyGate().success("redis");
+    });
   }
 
   async get(key: string): Promise<string | null> {
