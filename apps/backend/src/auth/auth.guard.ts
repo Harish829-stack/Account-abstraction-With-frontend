@@ -30,6 +30,12 @@ export class AuthGuard implements CanActivate {
     if ((req.method === "GET" && ["/config", "/health", "/health/ready"].includes(path))
       || (req.method === "POST" && ["/auth/challenge", "/auth/verify", "/webhooks/alchemy"].includes(path))) return true;
 
+    // Other services call the gateway with the service token instead of a wallet session.
+    if (req.method === "POST" && /^\/internal\/rpc\/\d+$/.test(path)) {
+      this.auth.requireSigningService(req.headers["x-signing-service-token"]);
+      return true;
+    }
+
     const session = await this.auth.authenticate(req.headers.authorization);
     req.auth = session;
     if (/^\/(admin|observability|indexer|receipts)(\/|$)/.test(path)) {

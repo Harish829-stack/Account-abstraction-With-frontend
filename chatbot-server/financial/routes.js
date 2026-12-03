@@ -6,6 +6,7 @@
  */
 const express = require('express');
 const { ethers } = require('ethers');
+const { createChainProvider } = require('../gatewayProvider');
 
 const { runFinancialAgent } = require('./agent/financialAgent');
 const { getLedger, getMarketData } = require('./db/backendClient');
@@ -40,9 +41,7 @@ function createFinancialRouter({ kv }) {
   function getProvider(chainId) {
     if (!_providers[chainId]) {
       const chain = getChainConfig(chainId);
-      _providers[chainId] = chain.rpcUrl.startsWith('wss://')
-        ? new ethers.WebSocketProvider(chain.rpcUrl)
-        : new ethers.JsonRpcProvider(chain.rpcUrl, Number(chainId), { staticNetwork: true });
+      _providers[chainId] = createChainProvider(chainId, chain.rpcUrl);
     }
     return _providers[chainId];
   }

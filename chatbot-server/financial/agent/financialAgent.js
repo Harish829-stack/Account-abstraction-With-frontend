@@ -13,6 +13,7 @@
 'use strict';
 
 const { ethers } = require('ethers');
+const { createChainProvider } = require('../../gatewayProvider');
 const { Groq } = require('groq-sdk');
 const { getChainConfig, describeEnabledChains } = require('../config/chains');
 // READ_ONLY tools: served from the NestJS backend DB — no blockchain calls
@@ -54,9 +55,7 @@ const _providers = {};
 function getProvider(chainId) {
   if (!_providers[chainId]) {
     const chain = getChainConfig(chainId);
-    _providers[chainId] = chain.rpcUrl.startsWith('wss://')
-      ? new ethers.WebSocketProvider(chain.rpcUrl)
-      : new ethers.JsonRpcProvider(chain.rpcUrl, Number(chainId), { staticNetwork: true });
+    _providers[chainId] = createChainProvider(chainId, chain.rpcUrl);
   }
   return _providers[chainId];
 }

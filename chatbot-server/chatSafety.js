@@ -3,6 +3,7 @@
  * Small, testable guards for the chat execution path. Everything the model returns is untrusted input.
  */
 const { ethers } = require('ethers');
+const { createChainProvider } = require('./gatewayProvider');
 
 const MAX_REPEAT = 5;
 const MAX_MESSAGE_CHARS = 2000;
@@ -64,8 +65,9 @@ function createProviderCache() {
         const key = `${chainId}|${rpcUrl}`;
         let provider = providers.get(key);
         if (!provider) {
+            // Only http(s): this cache can be reached with a URL that came from a request, never a websocket or other scheme.
             if (!/^https?:\/\//i.test(rpcUrl)) throw new Error('RPC URL must be http(s)');
-            provider = new ethers.JsonRpcProvider(rpcUrl, Number(chainId), { staticNetwork: true });
+            provider = createChainProvider(chainId, rpcUrl);
             providers.set(key, provider);
         }
         return provider;
