@@ -32,7 +32,7 @@ export declare const policies: {
   usageLimit(limit: bigint): PolicyData;
   timeFrame(p: { validUntil: number; validAfter?: number }): PolicyData;
   spendingLimits(limits: { token: string; limit: bigint }[]): PolicyData;
-  recipientAllowlist(recipients: string[]): PolicyData;
+  recipientAllowlist(recipients: string[], selector?: 'transfer' | 'approve'): PolicyData;
   uniAction(cfg: { valueLimitPerUse?: bigint; rules: ParamRuleInput[] }): PolicyData;
 };
 export declare function arg(n: number): bigint;

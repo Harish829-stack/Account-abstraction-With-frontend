@@ -102,7 +102,7 @@ function compileScopeSession(p) {
     } else if (recipients.length > 1) {
       actions.push({ target: usdc, selector: SEL.transfer, policies: [
         policies.uniAction({ rules: [{ condition: C.NOT_EQUAL, offset: arg(1), ref: acct }, amountRule] }),
-        policies.recipientAllowlist(recipients),
+        policies.recipientAllowlist(recipients, 'transfer'),
         policies.spendingLimits([{ token: usdc, limit: budget }]),
         window,
       ] });

@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } f
 import type { Chain, SmartAccount } from "@prisma/client";
 import { getRpcGateway } from "../common/rpc";
 import { LeaseLock } from "../common/lease-lock";
+import { webhookPath } from "../common/webhook-path";
 import { EventBus } from "../events/event-bus";
 import { isWebhookIngestEnabled } from "../webhooks/webhook.config";
 import { IndexerRepository } from "./indexer.repository";
@@ -16,12 +17,16 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(IndexerService.name);
   private readonly enabled = process.env.USEROP_INDEXER_ENABLED !== "false";
   /**
-   * With webhooks on, the poll is only the safety net (webhooks cover zero-value UserOperations poorly and
-   * can be dropped), so it runs on the slower backup interval.
+   * With webhooks on and reachable, the poll is only the safety net (webhooks cover zero-value UserOperations poorly and
+   * can be dropped), so it runs on the slower backup interval. While the webhook URL does not answer (see
+   * WebhookHealthService) no delivery can arrive, so the poll goes back to the fast interval until it does.
    */
-  private readonly intervalMs = isWebhookIngestEnabled()
-    ? this.readPositiveEnv("USEROP_INDEXER_BACKUP_POLL_INTERVAL_MS", 120_000)
-    : this.readPositiveEnv("USEROP_INDEXER_POLL_INTERVAL_MS", 30_000);
+  private readonly webhooksOn = isWebhookIngestEnabled();
+  private readonly fastIntervalMs = this.readPositiveEnv("USEROP_INDEXER_POLL_INTERVAL_MS", 30_000);
+  private readonly backupIntervalMs = this.readPositiveEnv("USEROP_INDEXER_BACKUP_POLL_INTERVAL_MS", 120_000);
+  /** How often the timer ticks; whether a tick polls depends on the webhook path (see tick()). */
+  private readonly intervalMs = this.webhooksOn ? Math.min(this.fastIntervalMs, this.backupIntervalMs) : this.fastIntervalMs;
+  private lastPollAt = 0;
   private readonly confirmations = this.readPositiveEnv("USEROP_INDEXER_CONFIRMATIONS", 2);
   /** Window per scan step. The gateway splits further if a provider caps it lower. */
   private readonly blockRange = this.readPositiveEnv("USEROP_INDEXER_BLOCK_RANGE", 500);
@@ -53,9 +58,17 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    this.logger.log(`UserOperation indexer running every ${this.intervalMs}ms`);
+    this.logger.log(this.webhooksOn
+      ? `UserOperation indexer running every ${this.backupIntervalMs}ms while webhooks are reachable, every ${this.fastIntervalMs}ms otherwise`
+      : `UserOperation indexer running every ${this.fastIntervalMs}ms`);
     void this.pollOnce();
-    this.interval = setInterval(() => void this.pollOnce(), this.intervalMs);
+    this.interval = setInterval(() => this.tick(), this.intervalMs);
+  }
+
+  private tick(): void {
+    // Small slack so timer jitter does not skip a whole backup interval.
+    if (this.webhooksOn && webhookPath.reachable && Date.now() - this.lastPollAt < this.backupIntervalMs - 1_000) return;
+    void this.pollOnce();
   }
 
   onModuleDestroy(): void {
@@ -74,6 +87,7 @@ export class IndexerService implements OnModuleInit, OnModuleDestroy {
     if (this.isIndexing) return summary;
 
     this.isIndexing = true;
+    this.lastPollAt = Date.now();
     try {
       const entryPoint = await this.getEntryPointAddress();
       if (!entryPoint) {

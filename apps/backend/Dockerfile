@@ -6,14 +6,14 @@ WORKDIR /workspace/apps/backend
 
 # The backend uses the repo-local @aa/action-tags package. Keep the same
 # relative layout inside the image so its file: dependency and lockfile agree.
-COPY packages/action-tags/ ../../packages/action-tags/
+COPY --chmod=a+rX packages/action-tags/ ../../packages/action-tags/
 # @aa/smart-sessions is linked the same way; it needs its own ethers next to it.
-COPY packages/smart-sessions/ ../../packages/smart-sessions/
+COPY --chmod=a+rX packages/smart-sessions/ ../../packages/smart-sessions/
 RUN cd ../../packages/smart-sessions && npm ci --omit=dev --ignore-scripts
-COPY apps/backend/package*.json ./
+COPY --chmod=a+rX apps/backend/package*.json ./
 RUN npm ci
 
-COPY apps/backend/ ./
+COPY --chmod=a+rX apps/backend/ ./
 
 # Generate Prisma Client
 RUN npx prisma generate

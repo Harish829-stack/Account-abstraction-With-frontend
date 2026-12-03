@@ -7,15 +7,15 @@ WORKDIR /workspace/chatbot-server
 
 # The chatbot uses the repo-local @aa/action-tags package. Preserve the
 # repository-relative path expected by package.json and package-lock.json.
-COPY packages/action-tags/ ../packages/action-tags/
-COPY packages/server-auth/ ../packages/server-auth/
+COPY --chmod=a+rX packages/action-tags/ ../packages/action-tags/
+COPY --chmod=a+rX packages/server-auth/ ../packages/server-auth/
 # @aa/smart-sessions is linked too; it needs its own ethers next to it.
-COPY packages/smart-sessions/ ../packages/smart-sessions/
+COPY --chmod=a+rX packages/smart-sessions/ ../packages/smart-sessions/
 RUN cd ../packages/smart-sessions && npm ci --omit=dev --ignore-scripts
-COPY chatbot-server/package*.json ./
+COPY --chmod=a+rX chatbot-server/package*.json ./
 RUN npm ci
 
-COPY chatbot-server/ ./
+COPY --chmod=a+rX chatbot-server/ ./
 # Client for the financial assistant's three tables (the backend owns the database and its migrations),
 # then drop dev dependencies (the Prisma CLI).
 RUN npm run db:generate && npm prune --omit=dev

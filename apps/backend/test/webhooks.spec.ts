@@ -3,7 +3,7 @@ import { BadRequestException, PayloadTooLargeException, ServiceUnavailableExcept
 import { Test } from "@nestjs/testing";
 import { AuthGuard } from "../src/auth/auth.guard";
 import { AlchemyWebhookClient, WebhookAdminError } from "../src/webhooks/alchemy-webhook.client";
-import { WebhookAddressSyncService } from "../src/webhooks/webhook-address-sync.service";
+import { WebhookKeyStore } from "../src/webhooks/webhook-keystore.service";
 import { WebhookController } from "../src/webhooks/webhook.controller";
 import { parseAlchemyWebhook } from "../src/webhooks/webhook.parser";
 import { WebhookProcessor, backoffMs } from "../src/webhooks/webhook.processor";
@@ -30,6 +30,10 @@ const payload = (over: Record<string, unknown> = {}) => ({
   },
   ...over
 });
+
+/** A real key store over an empty registry: hand-made keys from the environment only. */
+const keyStoreFor = (env: Record<string, string | undefined>) =>
+  withEnv(env, () => new WebhookKeyStore({ listRows: jest.fn().mockResolvedValue([]) } as never));
 
 function withEnv<T>(env: Record<string, string | undefined>, fn: () => T): T {
   const saved: Record<string, string | undefined> = {};
@@ -64,38 +68,76 @@ describe("verifyAlchemySignature", () => {
 
 describe("parseAlchemyWebhook", () => {
   const raw = Buffer.from("raw");
+  const ctx = (over: Partial<{ webhookId: string | null; chainId: number | null }> = {}) => ({ webhookId: "wh_sepolia", chainId: 11155111, ...over });
+  const none = { webhookId: null, chainId: null };
   it("extracts chain, block span and addresses", () => {
-    const parsed = parseAlchemyWebhook(raw, payload(), { 11155111: "wh_sepolia" });
-    expect(parsed).toMatchObject({ externalId: "whevt_1", chainId: 11155111, hintFromBlock: 100, hintToBlock: 102, type: "ADDRESS_ACTIVITY" });
+    const parsed = parseAlchemyWebhook(raw, payload(), ctx());
+    expect(parsed).toMatchObject({ externalId: "whevt_1", chainId: 11155111, hintFromBlock: 100, hintToBlock: 102, type: "ADDRESS_ACTIVITY", empty: false });
     expect(parsed.hintAddresses).toContain(ADDR);
   });
-  it("falls back to the network name when the webhook id is unknown", () => {
-    expect(parseAlchemyWebhook(raw, payload({ webhookId: "unknown" }), {}).chainId).toBe(11155111);
-    expect(parseAlchemyWebhook(raw, payload({ webhookId: "unknown", event: { network: "MARS_MAINNET", activity: [] } }), {}).chainId).toBeNull();
+  it("falls back to the network name only when the signing webhook has no chain", () => {
+    expect(parseAlchemyWebhook(raw, payload(), none).chainId).toBe(11155111);
+    expect(parseAlchemyWebhook(raw, payload(), ctx({ chainId: 84532 })).chainId).toBe(84532);
+    expect(parseAlchemyWebhook(raw, payload({ event: { network: "MARS_MAINNET", activity: [] } }), none).chainId).toBeNull();
   });
   it("derives a stable id from the body when the payload has none", () => {
-    const a = parseAlchemyWebhook(Buffer.from("same"), { event: {} }, {});
-    const b = parseAlchemyWebhook(Buffer.from("same"), { event: {} }, {});
+    const a = parseAlchemyWebhook(Buffer.from("same"), { event: {} }, none);
+    const b = parseAlchemyWebhook(Buffer.from("same"), { event: {} }, none);
     expect(a.externalId).toBe(b.externalId);
     expect(a.externalId.startsWith("sha256:")).toBe(true);
   });
   it("survives hostile or malformed shapes", () => {
-    const messy = parseAlchemyWebhook(raw, { id: 5, event: { activity: [null, "x", { blockNum: "banana", fromAddress: 12 }, { blockNum: "0x" + "f".repeat(40) }] } }, {});
+    const messy = parseAlchemyWebhook(raw, { id: 5, event: { activity: [null, "x", { blockNum: "banana", fromAddress: 12 }, { blockNum: "0x" + "f".repeat(40) }] } }, none);
     expect(messy.hintFromBlock).toBeNull();
     expect(messy.hintAddresses).toEqual([]);
-    expect(parseAlchemyWebhook(raw, null, {}).chainId).toBeNull();
+    expect(parseAlchemyWebhook(raw, null, none).chainId).toBeNull();
   });
   it("drops an implausibly wide block span instead of triggering a huge scan", () => {
-    const wide = parseAlchemyWebhook(raw, payload({ event: { network: "ETH_SEPOLIA", activity: [{ blockNum: "0x1" }, { blockNum: "0xffffff" }] } }), {});
+    const wide = parseAlchemyWebhook(raw, payload({ event: { network: "ETH_SEPOLIA", activity: [{ blockNum: "0x1" }, { blockNum: "0xffffff" }] } }), ctx());
     expect(wide.hintFromBlock).toBeNull();
     expect(wide.hintToBlock).toBeNull();
+  });
+  it("treats an empty activity list as nothing to do", () => {
+    expect(parseAlchemyWebhook(raw, payload({ event: { network: "ETH_SEPOLIA", activity: [] } }), ctx()).empty).toBe(true);
+  });
+
+  describe("custom (GraphQL) deliveries", () => {
+    const senderTopic = `0x${"0".repeat(24)}${ADDR.slice(2)}`;
+    const graphql = (block: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+      webhookId: "wh_ep", id: "whevt_g1", createdAt: new Date().toISOString(), type: "GRAPHQL",
+      event: { data: { block }, network: "ETH_SEPOLIA" }, ...over
+    });
+    it("reads the block number and the sender of EntryPoint logs", () => {
+      const parsed = parseAlchemyWebhook(raw, graphql({ number: 5000, hash: "0x1", logs: [{ topics: ["0xaa", "0xbb", senderTopic], data: "0x" }] }), ctx({ webhookId: "wh_ep" }));
+      expect(parsed).toMatchObject({ hintFromBlock: 5000, hintToBlock: 5000, hintAddresses: [ADDR], type: "GRAPHQL", empty: false });
+    });
+    it("reads the emitter of an account's own logs", () => {
+      const parsed = parseAlchemyWebhook(raw, graphql({ number: "0x1388", logs: [{ topics: ["0xaa"], account: { address: ADDR.toUpperCase().replace("0X", "0x") } }] }), ctx());
+      expect(parsed.hintFromBlock).toBe(5000);
+      expect(parsed.hintAddresses).toEqual([ADDR]);
+    });
+    it("accepts decimal strings and rejects nonsense block numbers", () => {
+      expect(parseAlchemyWebhook(raw, graphql({ number: "5000", logs: [{ topics: [] }] }), ctx()).hintFromBlock).toBe(5000);
+      for (const number of [-1, 1.5, "banana", null, {}, 2 ** 60]) {
+        expect(parseAlchemyWebhook(raw, graphql({ number, logs: [{ topics: [] }] }), ctx()).hintFromBlock).toBeNull();
+      }
+    });
+    it("is empty when the block has no matching logs (webhook configured to fire every block)", () => {
+      expect(parseAlchemyWebhook(raw, graphql({ number: 5000, logs: [] }), ctx()).empty).toBe(true);
+      expect(parseAlchemyWebhook(raw, graphql({ number: 5000 }), ctx()).empty).toBe(true);
+    });
+    it("ignores topics that are not padded addresses", () => {
+      const parsed = parseAlchemyWebhook(raw, graphql({ number: 7, logs: [{ topics: ["0xaa", "0xbb", `0x${"f".repeat(64)}`] }, { topics: ["0x1", "0x2", "0x3"] }, "junk"] }), ctx());
+      expect(parsed.hintAddresses).toEqual([]);
+      expect(parsed.hintFromBlock).toBe(7);
+    });
   });
 });
 
 describe("WebhookService.ingestAlchemy", () => {
   function build(env: Record<string, string | undefined> = ENABLED_ENV, inserted = true) {
     const repository = { insertEvent: jest.fn().mockResolvedValue(inserted) };
-    const service = withEnv(env, () => new WebhookService(repository as unknown as WebhookRepository));
+    const service = withEnv(env, () => new WebhookService(repository as unknown as WebhookRepository, keyStoreFor(env)));
     return { service, repository };
   }
   const body = Buffer.from(JSON.stringify(payload()));
@@ -146,7 +188,7 @@ describe("WebhookService.ingestAlchemy", () => {
 describe("POST /webhooks/alchemy over HTTP", () => {
   it("verifies the signature against the exact raw bytes, including odd formatting", async () => {
     const repository = { insertEvent: jest.fn().mockResolvedValue(true) };
-    const service = withEnv(ENABLED_ENV, () => new WebhookService(repository as unknown as WebhookRepository));
+    const service = withEnv(ENABLED_ENV, () => new WebhookService(repository as unknown as WebhookRepository, keyStoreFor(ENABLED_ENV)));
     const moduleRef = await Test.createTestingModule({
       controllers: [WebhookController],
       providers: [{ provide: WebhookService, useValue: service }]
@@ -156,7 +198,7 @@ describe("POST /webhooks/alchemy over HTTP", () => {
     try {
       const url = `${await app.getUrl()}/webhooks/alchemy`;
       // Deliberately not what JSON.stringify would produce: extra spaces, newline.
-      const raw = `{ "id" : "whevt_http",\n  "webhookId":"wh_sepolia", "event":{"network":"ETH_SEPOLIA","activity":[]} }`;
+      const raw = `{ "id" : "whevt_http",\n  "webhookId":"wh_sepolia", "event":{"network":"ETH_SEPOLIA","activity":[{"blockNum":"0x1"}]} }`;
       const good = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-alchemy-signature": sign(raw) }, body: raw });
       expect(good.status).toBe(200);
       expect(await good.json()).toEqual({ status: "accepted" });
@@ -191,7 +233,7 @@ describe("WebhookProcessor", () => {
   const event = (over: Record<string, unknown> = {}) => ({
     id: 1, attempts: 1, chainId: 11155111, hintFromBlock: 100, hintToBlock: 102, hintAddresses: [ADDR], ...over
   });
-  function build(events: unknown[], scan: jest.Mock, env: Record<string, string | undefined> = ENABLED_ENV) {
+  function build(events: unknown[], scan: jest.Mock, env: Record<string, string | undefined> = ENABLED_ENV, refresh?: jest.Mock) {
     const repository = {
       claimDue: jest.fn().mockResolvedValue(events),
       markDone: jest.fn().mockResolvedValue({}),
@@ -200,9 +242,11 @@ describe("WebhookProcessor", () => {
       chainExists: jest.fn().mockResolvedValue(true),
       purgeBefore: jest.fn().mockResolvedValue({ count: 0 })
     };
+    const registry = { listAccountsByAddresses: jest.fn().mockImplementation(async (_c: number, addresses: string[]) => addresses.map((address, id) => ({ id, address }))) };
+    const refresher = { refresh: refresh ?? jest.fn().mockResolvedValue({ refreshed: 1, failed: 0 }) };
     const processor = withEnv({ ...env, WEBHOOK_MAX_ATTEMPTS: "3", WEBHOOK_HINT_PADDING_BLOCKS: "2" }, () =>
-      new WebhookProcessor(repository as unknown as WebhookRepository, { scanRange: scan } as never));
-    return { processor, repository };
+      new WebhookProcessor(repository as unknown as WebhookRepository, { scanRange: scan } as never, registry as never, refresher as never));
+    return { processor, repository, registry, refresher };
   }
 
   it("scans a padded range for the hinted addresses and completes the event", async () => {
@@ -211,6 +255,39 @@ describe("WebhookProcessor", () => {
     await expect(processor.processDue()).resolves.toMatchObject({ claimed: 1, done: 1 });
     expect(scan).toHaveBeenCalledWith(11155111, 98, 104, [ADDR]);
     expect(repository.markDone).toHaveBeenCalledWith(1, undefined);
+  });
+
+  it("refreshes the touched accounts from chain, so transfers and module changes update balances too", async () => {
+    const scan = jest.fn().mockResolvedValue({ status: "scanned", indexedOps: 0 });
+    const { processor, refresher } = build([event()], scan);
+    await processor.processDue();
+    expect(refresher.refresh).toHaveBeenCalledWith(11155111, [ADDR]);
+  });
+
+  it("refreshes even when the delivery carried no usable block hint", async () => {
+    const scan = jest.fn();
+    const { processor, refresher, repository } = build([event({ hintFromBlock: null, hintToBlock: null })], scan);
+    await expect(processor.processDue()).resolves.toMatchObject({ done: 1 });
+    expect(scan).not.toHaveBeenCalled();
+    expect(refresher.refresh).toHaveBeenCalledTimes(1);
+    expect(repository.markDone).toHaveBeenCalledWith(1, "no block hint; left to the backup poll");
+  });
+
+  it("retries the event when a refresh failed, and can be switched off", async () => {
+    const scan = jest.fn().mockResolvedValue({ status: "scanned", indexedOps: 0 });
+    const failing = build([event()], scan, ENABLED_ENV, jest.fn().mockResolvedValue({ refreshed: 0, failed: 1 }));
+    await expect(failing.processor.processDue()).resolves.toMatchObject({ deferred: 1, done: 0 });
+    const off = build([event()], scan, { ...ENABLED_ENV, WEBHOOK_SYNC_ON_EVENT: "false" });
+    await expect(off.processor.processDue()).resolves.toMatchObject({ done: 1 });
+    expect(off.refresher.refresh).not.toHaveBeenCalled();
+  });
+
+  it("only refreshes accounts we actually have, and caps how many per event", async () => {
+    const scan = jest.fn().mockResolvedValue({ status: "scanned", indexedOps: 0 });
+    const many = Array.from({ length: 40 }, (_, i) => `0x${(i + 1).toString(16).padStart(40, "0")}`);
+    const { processor, registry } = build([event({ hintAddresses: many })], scan);
+    await processor.processDue();
+    expect(registry.listAccountsByAddresses.mock.calls[0][1]).toHaveLength(25);
   });
 
   it("retries later when the block is not confirmed yet, instead of indexing unconfirmed data", async () => {
@@ -238,15 +315,15 @@ describe("WebhookProcessor", () => {
 
   it("completes events it cannot act on without calling the RPC", async () => {
     const scan = jest.fn();
-    const cases = [event({ chainId: null }), event({ hintFromBlock: null, hintToBlock: null })];
-    for (const e of cases) {
-      const { processor } = build([e], scan);
-      await expect(processor.processDue()).resolves.toMatchObject({ done: 1 });
-    }
+    const e = event({ chainId: null });
+    const { processor, refresher } = build([e], scan);
+    await expect(processor.processDue()).resolves.toMatchObject({ done: 1 });
     const inactive = build([event()], scan);
     inactive.repository.chainExists.mockResolvedValue(false);
     await expect(inactive.processor.processDue()).resolves.toMatchObject({ done: 1 });
     expect(scan).not.toHaveBeenCalled();
+    expect(refresher.refresh).not.toHaveBeenCalled();
+    expect(inactive.refresher.refresh).not.toHaveBeenCalled();
   });
 
   it("one failing event does not stop the rest of the batch", async () => {
@@ -295,7 +372,7 @@ describe("AlchemyWebhookClient", () => {
     const client = make();
     const fetchImpl = jest.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "" });
     client.fetchImpl = fetchImpl as never;
-    await client.addAddresses("wh_sepolia", [ADDR]);
+    await client.updateAddresses("wh_sepolia", [ADDR]);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe("https://dashboard.alchemy.com/api/update-webhook-addresses");
     expect(init.method).toBe("PATCH");
@@ -307,77 +384,24 @@ describe("AlchemyWebhookClient", () => {
     const client = make();
     for (const [status, retryable] of [[429, true], [503, true], [401, false], [422, false]] as const) {
       client.fetchImpl = jest.fn().mockResolvedValue({ ok: false, status, text: async () => "nope" }) as never;
-      await expect(client.addAddresses("w", [ADDR])).rejects.toMatchObject({ retryable });
+      await expect(client.updateAddresses("w", [ADDR])).rejects.toMatchObject({ retryable });
     }
   });
 
   it("reports network failures as retryable without exposing the token", async () => {
     const client = make();
     client.fetchImpl = jest.fn().mockRejectedValue(new TypeError("fetch failed token-secret-0123456789abcdef")) as never;
-    const error = await client.addAddresses("w", [ADDR]).catch((e: WebhookAdminError) => e);
+    const error = await client.updateAddresses("w", [ADDR]).catch((e: WebhookAdminError) => e);
     expect(error).toMatchObject({ retryable: true });
     expect((error as Error).message).not.toContain("token-secret");
   });
 
   it("refuses oversized batches and missing tokens up front", async () => {
     const client = make();
-    await expect(client.addAddresses("w", Array(501).fill(ADDR))).rejects.toMatchObject({ retryable: false });
+    await expect(client.updateAddresses("w", Array(501).fill(ADDR))).rejects.toMatchObject({ retryable: false });
     const noToken = withEnv({ ...ENABLED_ENV, ALCHEMY_AUTH_TOKEN: undefined }, () => new AlchemyWebhookClient());
     expect(noToken.isConfigured()).toBe(false);
-    await expect(noToken.addAddresses("w", [ADDR])).rejects.toMatchObject({ retryable: false });
+    await expect(noToken.updateAddresses("w", [ADDR])).rejects.toMatchObject({ retryable: false });
   });
 });
 
-describe("WebhookAddressSyncService", () => {
-  const ONE_CHAIN = { ...ENABLED_ENV, ALCHEMY_WEBHOOK_IDS: JSON.stringify({ "11155111": "wh_sepolia" }) };
-  function build(accountBatches: Array<Array<{ id: number; address: string }>>, addImpl?: jest.Mock, env: Record<string, string | undefined> = ENABLED_ENV) {
-    const batches = [...accountBatches];
-    const repository = {
-      listUnsyncedAccounts: jest.fn().mockImplementation(async () => batches.shift() ?? []),
-      markAccountsSynced: jest.fn().mockResolvedValue({}),
-      clearAccountSync: jest.fn().mockResolvedValue({ count: 3 })
-    };
-    const client = withEnv(env, () => new AlchemyWebhookClient());
-    const addAddresses = addImpl ?? jest.fn().mockResolvedValue(undefined);
-    client.addAddresses = addAddresses as never;
-    const service = withEnv(env, () => new WebhookAddressSyncService(repository as unknown as WebhookRepository, client));
-    return { service, repository, addAddresses };
-  }
-  const acct = (id: number) => ({ id, address: `0x${id.toString(16).padStart(40, "0")}` });
-
-  it("registers unsynced accounts and marks them only after the provider accepted", async () => {
-    const { service, repository, addAddresses } = build([[acct(1), acct(2)], []], undefined, ONE_CHAIN);
-    const summary = await service.syncAll();
-    expect(addAddresses).toHaveBeenCalledWith("wh_sepolia", [acct(1).address, acct(2).address]);
-    expect(repository.markAccountsSynced).toHaveBeenCalledWith([1, 2]);
-    expect(summary.registered).toBe(2);
-  });
-
-  it("leaves accounts unsynced when registration fails, and waits before trying that chain again", async () => {
-    const add = jest.fn().mockRejectedValue(new WebhookAdminError("HTTP 503", true));
-    const { service, repository } = build([[acct(1)], [acct(1)], [acct(1)], [acct(1)]], add);
-    const t0 = 1_000_000;
-    const first = await service.syncAll(t0);
-    expect(first.failedChains).toBe(2);
-    expect(repository.markAccountsSynced).not.toHaveBeenCalled();
-    const calls = add.mock.calls.length;
-    await service.syncAll(t0 + 1_000);
-    expect(add.mock.calls.length).toBe(calls);
-    await service.syncAll(t0 + 5 * 60_000);
-    expect(add.mock.calls.length).toBeGreaterThan(calls);
-  });
-
-  it("works through a backlog in provider-sized batches", async () => {
-    const full = Array.from({ length: 500 }, (_, i) => acct(i + 1));
-    const { service, addAddresses } = build([full, [acct(501)], [], []], undefined, ONE_CHAIN);
-    const summary = await service.syncAll();
-    expect(addAddresses.mock.calls.filter((c) => c[0] === "wh_sepolia")).toHaveLength(2);
-    expect(summary.registered).toBe(501);
-  });
-
-  it("resync clears the registration state so everything is sent again", async () => {
-    const { service, repository } = build([]);
-    await expect(service.resync(11155111)).resolves.toBe(3);
-    expect(repository.clearAccountSync).toHaveBeenCalledWith(11155111);
-  });
-});

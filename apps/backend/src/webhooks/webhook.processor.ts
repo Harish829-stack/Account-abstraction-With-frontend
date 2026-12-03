@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { IndexerService } from "../indexer/indexer.service";
 import { sanitizeRpcMessage } from "../common/rpc";
+import { WebhookAccountRefresher } from "./webhook-account-refresher.service";
+import { WebhookRegistryRepository } from "./webhook-registry.repository";
 import { loadWebhookConfig, type WebhookConfig } from "./webhook.config";
 import { WebhookRepository } from "./webhook.repository";
 
@@ -29,9 +31,11 @@ export function backoffMs(attempt: number, baseMs: number, capMs: number, random
 }
 
 /**
- * Turns stored webhook events into targeted indexer scans. A webhook is only a hint ("something happened near
+ * Turns stored webhook events into work: a targeted UserOperation scan of the hinted blocks, then a refresh of the
+ * touched accounts' balances and session state from chain. A webhook is only a hint ("something happened near
  * block N for this address"). Failing to act on one is never data loss, because the indexer's own poll keeps
- * walking every block; that is why giving up after a few attempts is safe.
+ * walking every block and every account is refreshed again by the safety paths; that is why giving up after a few
+ * attempts is safe.
  */
 @Injectable()
 export class WebhookProcessor implements OnModuleInit, OnModuleDestroy {
@@ -43,7 +47,9 @@ export class WebhookProcessor implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly repository: WebhookRepository,
-    private readonly indexer: IndexerService
+    private readonly indexer: IndexerService,
+    private readonly registry: WebhookRegistryRepository,
+    private readonly refresher: WebhookAccountRefresher
   ) {}
 
   onModuleInit(): void {
@@ -105,21 +111,37 @@ export class WebhookProcessor implements OnModuleInit, OnModuleDestroy {
 
   private async handle(event: ClaimedEvent): Promise<{ kind: "done"; note?: string } | { kind: "retry"; reason: string }> {
     if (event.chainId === null) return { kind: "done", note: "no chain mapping; left to the backup poll" };
-    if (event.hintFromBlock === null || event.hintToBlock === null) return { kind: "done", note: "no block hint; left to the backup poll" };
     if (!(await this.repository.chainExists(event.chainId))) return { kind: "done", note: "chain not active here" };
 
-    const pad = this.config.hintPaddingBlocks;
     const addresses = Array.isArray(event.hintAddresses)
       ? event.hintAddresses.filter((value): value is string => typeof value === "string")
-      : undefined;
-    const result = await this.indexer.scanRange(
-      event.chainId,
-      Math.max(0, event.hintFromBlock - pad),
-      event.hintToBlock + pad,
-      addresses
-    );
-    if (result.status === "deferred") return { kind: "retry", reason: result.reason || "waiting for confirmations" };
-    return { kind: "done", note: result.status === "skipped" ? result.reason : undefined };
+      : [];
+    let note: string | undefined;
+
+    if (event.hintFromBlock !== null && event.hintToBlock !== null) {
+      const pad = this.config.hintPaddingBlocks;
+      const result = await this.indexer.scanRange(
+        event.chainId,
+        Math.max(0, event.hintFromBlock - pad),
+        event.hintToBlock + pad,
+        addresses.length > 0 ? addresses : undefined
+      );
+      if (result.status === "deferred") return { kind: "retry", reason: result.reason || "waiting for confirmations" };
+      if (result.status === "skipped") note = result.reason;
+    } else {
+      note = "no block hint; left to the backup poll";
+    }
+
+    // Plain transfers and module or session changes never show up as UserOperations, so the touched accounts are
+    // also refreshed from chain. That is what keeps the wallet's numbers right for every kind of event.
+    if (this.config.syncOnEvent && addresses.length > 0) {
+      const accounts = await this.registry.listAccountsByAddresses(event.chainId, addresses.slice(0, this.config.maxSyncAccountsPerEvent));
+      if (accounts.length > 0) {
+        const refreshed = await this.refresher.refresh(event.chainId, accounts.map((account) => account.address));
+        if (refreshed.failed > 0) return { kind: "retry", reason: `refresh failed for ${refreshed.failed} account(s)` };
+      }
+    }
+    return { kind: "done", note };
   }
 
   private async purgeOld(): Promise<void> {

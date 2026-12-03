@@ -132,7 +132,9 @@ test('erc20 scope: recipients decide which transfer policies are attached', () =
   assert.ok(policy, 'several recipients use RecipientAllowlistPolicy');
   assert.equal(two.summary.requiresProjectPolicy, true);
   const { AbiCoder } = require('ethers');
-  assert.deepEqual([...AbiCoder.defaultAbiCoder().decode(['address[]'], policy.initData)[0]], [recipient, require('ethers').getAddress('0x000000000000000000000000000000000000a11c')]);
+  const [bound, listed] = AbiCoder.defaultAbiCoder().decode(['bytes4', 'address[]'], policy.initData);
+  assert.equal(bound, ss.SCOPE_SELECTORS.transfer, 'policy is bound to transfer');
+  assert.deepEqual([...listed], [require('ethers').getAddress('0x000000000000000000000000000000000000a11c'), recipient], 'recipients are encoded sorted ascending');
   assert.throws(() => ss.compileScopeSession({ ...common, recipients: [account] }), /account cannot be a recipient/);
   assert.throws(() => ss.compileScopeSession({ ...common, recipients: [recipient, recipient.toLowerCase()] }), /duplicate/);
   assert.throws(() => ss.compileScopeSession({ ...common, recipients: Array.from({ length: 11 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0')) }), /at most 10/);

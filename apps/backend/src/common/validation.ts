@@ -1,3 +1,4 @@
+import { getAddress } from "ethers";
 import { BadRequestException } from "@nestjs/common";
 
 const ADDRESS_PATTERN = /^0x[a-fA-F0-9]{40}$/;
@@ -9,6 +10,11 @@ export function parseAddress(value: unknown, field: string): string {
     throw new BadRequestException(`${field} must be a valid address`);
   }
   return value;
+}
+
+/** Agent keys are stored checksummed; callers may send any casing (e.g. the chat service lowercases), so match on the checksum form. */
+export function parseAgentAddress(value: unknown, field: string): string {
+  return getAddress(parseAddress(value, field).toLowerCase());
 }
 
 export function parseBytes32(value: unknown, field: string): string {

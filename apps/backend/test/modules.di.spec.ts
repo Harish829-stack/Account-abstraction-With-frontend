@@ -10,7 +10,8 @@ import { PrismaService } from "../src/prisma/prisma.service";
 import { ReceiptsService } from "../src/receipts/receipts.service";
 import { WebhookController } from "../src/webhooks/webhook.controller";
 import { WebhookProcessor } from "../src/webhooks/webhook.processor";
-import { WebhookAddressSyncService } from "../src/webhooks/webhook-address-sync.service";
+import { WebhookHealthService } from "../src/webhooks/webhook-health.service";
+import { WebhookManagerService } from "../src/webhooks/webhook-manager.service";
 
 describe("module wiring", () => {
   it("resolves every provider of the whole application", async () => {
@@ -22,7 +23,8 @@ describe("module wiring", () => {
         .compile();
       expect(moduleRef.get(WebhookController)).toBeDefined();
       expect(moduleRef.get(WebhookProcessor)).toBeDefined();
-      expect(moduleRef.get(WebhookAddressSyncService)).toBeDefined();
+      expect(moduleRef.get(WebhookManagerService)).toBeDefined();
+      expect(moduleRef.get(WebhookHealthService)).toBeDefined();
       expect(moduleRef.get(RpcAdminController).status()).toEqual({ pools: expect.any(Array) });
       expect(moduleRef.get(AaProxyController)).toBeDefined();
       expect(moduleRef.get(PaymasterAdminController)).toBeDefined();

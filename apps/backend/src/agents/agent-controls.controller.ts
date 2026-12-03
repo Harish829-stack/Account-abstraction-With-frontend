@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { parseAddress, parseChainId, parseOptionalString } from "../common/validation";
+import { parseAddress, parseChainId, parseOptionalString, parseAgentAddress } from "../common/validation";
 import { AgentControlsService, PLATFORM_KEY, accountKey } from "./agent-controls.service";
 
 type AuthedRequest = { auth?: { sub?: string } };
@@ -60,7 +60,7 @@ export class AgentControlsController {
     const hex32 = (v: unknown) => (typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v) ? v : null);
     const details = body.details && typeof body.details === "object" && JSON.stringify(body.details).length <= 4000 ? body.details as Prisma.InputJsonValue : undefined;
     await this.controls.record({
-      chainId: parseChainId(body.chainId), smartAccount: parseAddress(smartAccount, "smartAccount"), agentAddress: parseAddress(agentAddress, "agentAddress"),
+      chainId: parseChainId(body.chainId), smartAccount: parseAddress(smartAccount, "smartAccount"), agentAddress: parseAgentAddress(agentAddress, "agentAddress"),
       actor, event, reason: parseOptionalString(body.reason, "reason", 300) || null, userOpHash: hex32(body.userOpHash),
       callDataHash: hex32(body.callDataHash), model: parseOptionalString(body.model, "model", 100) || null, promptHash: hex32(body.promptHash), details
     });

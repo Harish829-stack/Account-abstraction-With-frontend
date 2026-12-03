@@ -6,13 +6,14 @@ import {
   ServiceUnavailableException,
   UnauthorizedException
 } from "@nestjs/common";
+import { WebhookKeyStore } from "./webhook-keystore.service";
 import { loadWebhookConfig, type WebhookConfig } from "./webhook.config";
 import { parseAlchemyWebhook } from "./webhook.parser";
 import { WebhookRepository } from "./webhook.repository";
 import { matchAlchemySigningKey } from "./webhook.signature";
 
 export interface IngestResult {
-  status: "accepted" | "duplicate" | "stale";
+  status: "accepted" | "duplicate" | "stale" | "ignored";
 }
 
 /**
@@ -28,16 +29,27 @@ export class WebhookService {
   private readonly logger = new Logger(WebhookService.name);
   private readonly config: WebhookConfig = loadWebhookConfig();
 
-  constructor(private readonly repository: WebhookRepository) {}
+  constructor(
+    private readonly repository: WebhookRepository,
+    private readonly keyStore: WebhookKeyStore
+  ) {}
 
   async ingestAlchemy(rawBody: Buffer | undefined, signature: string | undefined): Promise<IngestResult> {
     if (!this.config.enabled) throw new ServiceUnavailableException("Webhook ingestion is not enabled");
     if (!rawBody || rawBody.length === 0) throw new BadRequestException("Empty body");
     if (rawBody.length > this.config.maxBodyBytes) throw new PayloadTooLargeException("Webhook body too large");
 
+    // A database failure here is the provider's cue to retry later, which is what we want.
+    let snapshot;
+    try {
+      snapshot = await this.keyStore.snapshot();
+    } catch {
+      throw new ServiceUnavailableException("Webhook keys unavailable");
+    }
+
     // The key that verifies the body tells us which webhook sent it. Chain mapping uses that, never the body's claim,
     // so a body signed for one webhook cannot pose as another (another chain).
-    const signedBy = matchAlchemySigningKey(rawBody, signature, this.config.signingKeys);
+    const signedBy = matchAlchemySigningKey(rawBody, signature, snapshot.keys);
     if (signedBy === null) {
       this.logger.warn("Rejected webhook with an invalid signature");
       throw new UnauthorizedException("Invalid signature");
@@ -57,10 +69,14 @@ export class WebhookService {
       throw new UnauthorizedException("Invalid signature");
     }
 
-    const parsed = parseAlchemyWebhook(rawBody, { ...(payload as object), webhookId: signedBy }, this.config.webhookIds);
-    // Alchemy signatures carry no timestamp, so an old captured delivery could be replayed after its dedupe row was
-    // purged. Anything older than the retention window is acknowledged and ignored.
-    if (parsed.createdAtMs !== null && Date.now() - parsed.createdAtMs > this.config.retentionDays * 24 * 60 * 60_000) {
+    const origin = snapshot.origins.get(signedBy);
+    const parsed = parseAlchemyWebhook(rawBody, payload, { webhookId: signedBy, chainId: origin?.chainId ?? null });
+    // A block with no matching logs (custom webhooks can be configured to fire every block) or an empty activity list
+    // has nothing to act on. Acknowledge without storing, so the table holds only real work.
+    if (parsed.empty) return { status: "ignored" };
+    // Alchemy signatures carry no timestamp, so an old captured delivery could be replayed. Webhooks are only hints and
+    // the poller covers every block, so anything outside the replay window is acknowledged and ignored.
+    if (parsed.createdAtMs !== null && Date.now() - parsed.createdAtMs > this.config.replayWindowMs) {
       return { status: "stale" };
     }
     const inserted = await this.repository.insertEvent({

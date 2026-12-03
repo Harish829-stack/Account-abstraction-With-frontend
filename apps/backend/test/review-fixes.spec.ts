@@ -6,6 +6,7 @@ import { classifyRpcFailure } from "../src/common/rpc/classify";
 import { TokenBucket } from "../src/common/rpc/bucket";
 import { WebhookRepository } from "../src/webhooks/webhook.repository";
 import { WebhookService } from "../src/webhooks/webhook.service";
+import { WebhookKeyStore } from "../src/webhooks/webhook-keystore.service";
 import { matchAlchemySigningKey } from "../src/webhooks/webhook.signature";
 
 /**
@@ -182,7 +183,8 @@ describe("webhooks: signature is bound to the webhook that owns the key", () => 
     const saved = { ...process.env };
     Object.assign(process.env, env);
     const repository = { insertEvent: jest.fn().mockResolvedValue(true) };
-    const service = new WebhookService(repository as unknown as WebhookRepository);
+    const keyStore = new WebhookKeyStore({ listRows: jest.fn().mockResolvedValue([]) } as never);
+    const service = new WebhookService(repository as unknown as WebhookRepository, keyStore);
     process.env = saved;
     return { service, repository };
   }

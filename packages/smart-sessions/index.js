@@ -16,6 +16,9 @@ const { AbiCoder, Interface, keccak256, solidityPacked, hexlify, randomBytes, ge
 
 const abi = AbiCoder.defaultAbiCoder();
 
+const RECIPIENT_ALLOWLIST_MAX = 10;
+const RECIPIENT_ALLOWLIST_MAX_RESERVED = 0x100n; // zero, precompiles, P256 verifier, ABI-offset look-alikes
+const RECIPIENT_ALLOWLIST_SELECTORS = { transfer: '0xa9059cbb', approve: '0x095ea7b3' };
 const ADDRESSES = Object.freeze({
   ENTRY_POINT_V07: '0x0000000071727De22E5E9d8BAf0edAc6f37da032',
   SMART_SESSIONS: '0x00000000008bDABA73cD9815d79069c247Eb4bDA',
@@ -88,15 +91,20 @@ const policies = {
     initData: abi.encode(['address[]', 'uint256[]'], [limits.map((l) => getAddress(l.token)), limits.map((l) => BigInt(l.limit))]),
   }),
   /**
-   * The first static argument (ERC-20 transfer recipient) must be one of `recipients` (1..32, distinct, non-zero).
+   * The first static argument (ERC-20 `transfer` recipient or `approve` spender) must be one of `recipients`
+   * (1..10, distinct, above 0x100). The list is fixed once the session is enabled; it is sorted ascending here
+   * because the contract requires that order. `selector` is bound into the policy: only `transfer` or `approve`.
    * Project policy: deploy it with scripts/deploy-canonical.cjs where it is missing.
    */
-  recipientAllowlist: (recipients) => {
+  recipientAllowlist: (recipients, selector = 'transfer') => {
+    const sel = RECIPIENT_ALLOWLIST_SELECTORS[selector];
+    if (!sel) throw new Error(`recipientAllowlist: selector must be one of ${Object.keys(RECIPIENT_ALLOWLIST_SELECTORS).join(', ')}`);
     const list = [...new Set((recipients || []).map((r) => getAddress(r)))];
-    if (list.length === 0 || list.length > 32) throw new Error('recipientAllowlist needs 1..32 recipients');
+    if (list.length === 0 || list.length > RECIPIENT_ALLOWLIST_MAX) throw new Error(`recipientAllowlist needs 1..${RECIPIENT_ALLOWLIST_MAX} recipients`);
     if (list.length !== (recipients || []).length) throw new Error('recipientAllowlist: duplicate recipient');
-    if (list.some((r) => r === '0x0000000000000000000000000000000000000000')) throw new Error('recipientAllowlist: zero address');
-    return { policy: ADDRESSES.RECIPIENT_ALLOWLIST_POLICY, initData: abi.encode(['address[]'], [list]) };
+    if (list.some((r) => BigInt(r) <= RECIPIENT_ALLOWLIST_MAX_RESERVED)) throw new Error('recipientAllowlist: recipient in the reserved range (zero address, precompiles, <= 0x100)');
+    list.sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
+    return { policy: ADDRESSES.RECIPIENT_ALLOWLIST_POLICY, initData: abi.encode(['bytes4', 'address[]'], [sel, list]) };
   },
   /**
    * Argument rules. offsets EXCLUDE the 4-byte selector: use arg(n) for the n-th static argument.

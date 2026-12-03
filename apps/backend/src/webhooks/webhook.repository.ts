@@ -86,42 +86,19 @@ export class WebhookRepository {
   }
 
   async stats() {
-    const [groups, oldestPending, latest, unsynced] = await Promise.all([
+    const [groups, oldestPending, latest] = await Promise.all([
       this.prisma.webhookEvent.groupBy({ by: ["status"], _count: { _all: true } }),
       this.prisma.webhookEvent.findFirst({ where: { status: { in: ["pending", "processing"] } }, orderBy: { receivedAt: "asc" }, select: { receivedAt: true } }),
-      this.prisma.webhookEvent.findFirst({ orderBy: { receivedAt: "desc" }, select: { receivedAt: true } }),
-      this.prisma.smartAccount.count({ where: { webhookSyncedAt: null } })
+      this.prisma.webhookEvent.findFirst({ orderBy: { receivedAt: "desc" }, select: { receivedAt: true } })
     ]);
     return {
       counts: Object.fromEntries(groups.map((group) => [group.status, group._count._all])),
       oldestPendingAt: oldestPending?.receivedAt ?? null,
-      lastReceivedAt: latest?.receivedAt ?? null,
-      unsyncedAccounts: unsynced
+      lastReceivedAt: latest?.receivedAt ?? null
     };
   }
 
   chainExists(chainId: number) {
     return this.prisma.chain.findFirst({ where: { chainId, isActive: true }, select: { chainId: true } }).then(Boolean);
-  }
-
-  listUnsyncedAccounts(chainId: number, limit: number) {
-    return this.prisma.smartAccount.findMany({
-      where: { chainId, webhookSyncedAt: null },
-      orderBy: { id: "asc" },
-      take: limit,
-      select: { id: true, address: true }
-    });
-  }
-
-  markAccountsSynced(ids: number[]) {
-    return this.prisma.smartAccount.updateMany({ where: { id: { in: ids } }, data: { webhookSyncedAt: new Date() } });
-  }
-
-  /** Forget what we told the provider, so the next reconcile registers every address again. */
-  clearAccountSync(chainId?: number) {
-    return this.prisma.smartAccount.updateMany({
-      where: chainId === undefined ? {} : { chainId },
-      data: { webhookSyncedAt: null }
-    });
   }
 }

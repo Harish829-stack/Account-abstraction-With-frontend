@@ -13,7 +13,7 @@ const OUT = path.join(__dirname, '../project-deployments.json');
 const FACTORY = '0x914d7Fec6aaC8cd542e72Bca78B30650d45643d7';
 const SOLC = '0.8.28';
 const SETTINGS = { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun', metadata: { bytecodeHash: 'none', appendCBOR: false } };
-const POLICIES = [{ name: 'RecipientAllowlistPolicy', file: 'contracts/policies/RecipientAllowlistPolicy.sol', saltLabel: 'aa-smart-wallet.RecipientAllowlistPolicy.v1' }];
+const POLICIES = [{ name: 'RecipientAllowlistPolicy', file: 'contracts/policies/RecipientAllowlistPolicy.sol', saltLabel: 'aa-smart-wallet.RecipientAllowlistPolicy.v2' }];
 
 if (!solc.version().startsWith(SOLC)) throw new Error(`solc ${SOLC} is required (found ${solc.version()}); run: npm i --no-save solc@${SOLC}`);
 const contracts = POLICIES.map((p) => {

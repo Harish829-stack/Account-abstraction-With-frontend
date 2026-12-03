@@ -4,8 +4,7 @@ import {
   parseChainId,
   parseOptionalHex,
   parseOptionalString,
-  parsePositiveInteger
-} from "../common/validation";
+  parsePositiveInteger, parseAgentAddress } from "../common/validation";
 import { AgentsService } from "./agents.service";
 import { AgentSigningService } from "./agent-signing.service";
 import type { AgentResponse, InternalAgentResponse } from "./agents.types";
@@ -23,7 +22,7 @@ export class AgentsController {
     if (!body.userOp || typeof body.userOp !== "object" || Array.isArray(body.userOp)) {
       throw new BadRequestException("userOp is required");
     }
-    return this.signing.sign(parseAddress(account, "smartAccount"), parseAddress(agent, "agentAddress"),
+    return this.signing.sign(parseAddress(account, "smartAccount"), parseAgentAddress(agent, "agentAddress"),
       parseChainId(body.chainId), body.userOp as Record<string, unknown>);
   }
 
@@ -68,7 +67,7 @@ export class AgentsController {
     return this.agentsService.getInternalAgent(
       parseAddress(smartAccount, "smartAccount"),
       parseChainId(chainId),
-      parseAddress(agentAddress, "agentAddress")
+      parseAgentAddress(agentAddress, "agentAddress")
     );
   }
 
@@ -94,7 +93,7 @@ export class AgentsController {
     return this.agentsService.authorizeAgent({
       smartAccountAddress: parseAddress(smartAccount, "smartAccount"),
       chainId: parseChainId(body.chainId),
-      agentAddress: parseAddress(agentAddress, "agentAddress"),
+      agentAddress: parseAgentAddress(agentAddress, "agentAddress"),
       target: body.target ? parseAddress(body.target, "target") : undefined,
       selector: parseSelector(body.selector),
       maxValueWei: parseOptionalString(body.maxValueWei, "maxValueWei", 128),
@@ -113,7 +112,7 @@ export class AgentsController {
     return this.agentsService.revokeAgent({
       smartAccountAddress: parseAddress(smartAccount, "smartAccount"),
       chainId: parseChainId(body.chainId),
-      agentAddress: parseAddress(agentAddress, "agentAddress"),
+      agentAddress: parseAgentAddress(agentAddress, "agentAddress"),
       txHashRevoke: parseOptionalHex(body.txHashRevoke, "txHashRevoke")
     });
   }

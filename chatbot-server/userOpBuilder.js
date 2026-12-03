@@ -113,7 +113,7 @@ function encodeERC20Transfer(recipient, amount) {
     return erc20Iface.encodeFunctionData("transfer", [recipient, amount]);
 }
 
-async function getDynamicGasFees(provider) {
+async function getDynamicGasFees(provider, bundlerUrl) {
   let maxPriorityFeePerGas = 1500000000n;
   let maxFeePerGas = 5000000000n;
   
@@ -129,7 +129,25 @@ async function getDynamicGasFees(provider) {
   } catch (e) {
     console.warn("Dynamic gas fetch failed completely, using fallbacks");
   }
-  
+
+  // The chain RPC can report a price far below what the bundler accepts (testnets especially).
+  // Pimlico bundlers publish their minimum via pimlico_getUserOperationGasPrice; never go below it.
+  if (bundlerUrl) {
+    try {
+      const { data } = await axios.post(bundlerUrl, { jsonrpc: '2.0', id: 1, method: 'pimlico_getUserOperationGasPrice', params: [] }, { timeout: 5000 });
+      const fast = data?.result?.fast;
+      if (fast?.maxFeePerGas) {
+        const bundlerMax = BigInt(fast.maxFeePerGas);
+        const bundlerPriority = BigInt(fast.maxPriorityFeePerGas || 0);
+        if (bundlerMax > maxFeePerGas) maxFeePerGas = bundlerMax;
+        if (bundlerPriority > maxPriorityFeePerGas) maxPriorityFeePerGas = bundlerPriority;
+        if (maxPriorityFeePerGas > maxFeePerGas) maxFeePerGas = maxPriorityFeePerGas;
+      }
+    } catch {
+      // Not a Pimlico bundler, or unreachable: keep the chain-derived values.
+    }
+  }
+
   return { maxPriorityFeePerGas, maxFeePerGas };
 }
 
@@ -300,7 +318,7 @@ async function buildAndSendAgentOp(
     if (sessionInfo?.validatorType !== 'smart-sessions' || !/^0x[0-9a-fA-F]{64}$/.test(sessionInfo.permissionId || '')) {
         throw new Error('Only Smart Sessions agents can send transactions.');
     }
-    const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider);
+    const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, bundlerUrl);
 
     const rpcUserOp = {
         sender: smartAccountAddress,
