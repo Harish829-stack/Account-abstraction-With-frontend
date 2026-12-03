@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import axios from '../utils/auth';
 import SafeMarkdown from '../components/SafeMarkdown';
 import { useChatbotContext } from '../context/ChatbotContext';
+import { assistantLabel, isAssistantMember } from "../utils/assistants";
 import { useAppContext } from '../context/AppContext';
 import { ethers } from 'ethers';
 import { SmartAccountABI } from '../utils/abis';
@@ -371,7 +372,7 @@ function PendingActionCard({ action, onResolve }) {
 }
 
 function AgentWorkspace({
-  agents,
+  assistants,
   activeAgent,
   activeAgentAddress,
   setActiveAgentAddress,
@@ -417,7 +418,7 @@ function AgentWorkspace({
         <div className="ws__id">
           <select 
             className="agent-dropdown" 
-            value={activeAgentAddress || "financial"} 
+            value={activeAgentAddress || ""} 
             onChange={(e) => setActiveAgentAddress(e.target.value)}
             style={{ 
               padding: '8px 36px 8px 14px', 
@@ -438,12 +439,9 @@ function AgentWorkspace({
               transition: 'all 0.15s ease'
             }}
           >
-            <option value="financial" style={{ backgroundColor: '#0b0e14', color: '#00f59b' }}>
-              💹 Financial Agent (Portfolio & Data)
-            </option>
-            {agents.map((a) => (
-              <option key={a.agentAddress} value={a.agentAddress} style={{ backgroundColor: '#0b0e14', color: '#f3f4f6' }}>
-                {a.name} ({a.scope.toUpperCase()})
+            {assistants.map((a) => (
+              <option key={a.id} value={a.agentAddress} style={{ backgroundColor: '#0b0e14', color: '#f3f4f6' }}>
+                {assistantLabel(a)}
               </option>
             ))}
           </select>
@@ -533,7 +531,7 @@ function AgentWorkspace({
             <p className="ws__empty-title">How can I help?</p>
             <p className="ws__empty-sub">
               {activeAgentAddress && activeAgentAddress !== 'financial' 
-                ? "Describe what you want me to do and I'll execute it using your session key."
+                ? "Ask about your balances and yields, or tell me what to do and I'll do it within the limits you set."
                 : "I can help you monitor your portfolio, check market prices, and analyze DeFi yields."}
             </p>
             <div className="suggestions">
@@ -616,6 +614,7 @@ export default function UnifiedAgentView() {
         isAgentConfigured,
         agentStatus,
         agents,
+        assistants,
         activeAgentAddress: rawActiveAgentAddress,
         setActiveAgentAddress,
         messages: chatbotMessages,
@@ -630,24 +629,17 @@ export default function UnifiedAgentView() {
     } = useChatbotContext();
     const { 
         smartAccountAddress, provider, signer, eoaAddress, env, chainId, 
-        refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger,
-        financeAgentMessages, setFinanceAgentMessages, 
-        financeAgentHistory, setFinanceAgentHistory
+        refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger
     } = useAppContext();
 
-    const activeAgentAddress = rawActiveAgentAddress || 'financial';
-    const isFinancialAgent = activeAgentAddress === 'financial';
-    
-    const [isFinancialLoading, setIsFinancialLoading] = useState(false);
-    
-    // Derived state
-    const messages = isFinancialAgent ? financeAgentMessages : chatbotMessages;
-    const isChatLoading = isFinancialAgent ? isFinancialLoading : isChatbotLoading;
-    const activeAgent = isFinancialAgent ? null : agents.find(a => a.agentAddress === activeAgentAddress);
+    // One chat per assistant. The financial assistant is part of it: the server answers questions with portfolio and
+    // market data and handles requests to act with the assistant's permissions.
+    const activeAgentAddress = rawActiveAgentAddress || '';
+    const messages = chatbotMessages;
+    const isChatLoading = isChatbotLoading;
+    const activeAgent = assistants.find((a) => isAssistantMember(a, activeAgentAddress)) || null;
     
     const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || import.meta.env.VITE_CHATBOT_API_URL || 'http://127.0.0.1:3002').replace(/\/$/, '');
-
-    const fmtTime = () => new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
     const [portfolio, setPortfolio] = useState(null);
     const [prices, setPrices] = useState(null);
@@ -734,53 +726,7 @@ export default function UnifiedAgentView() {
         void loadFinancialContext({ force: true });
     }, [smartAccountAddress, chainId, refreshTrigger, loadFinancialContext]);
 
-    const sendFinancialMessage = async (text) => {
-        const userMsg = { id: Date.now(), role: 'user', content: text, time: fmtTime(), toolCalls: [] };
-        setFinanceAgentMessages(prev => [...prev, userMsg]);
-        setIsFinancialLoading(true);
-        const newHistory = [...financeAgentHistory, { role: 'user', content: text }];
-        try {
-            // Refresh the sidebar; the agent reads balances and prices from the server itself (no client context).
-            await loadFinancialContext();
-            // The service keeps the conversation history itself; only the new message is sent.
-            const { data } = await axios.post(`${FINANCIAL_API}/api/financial/chat`, {
-                message: text,
-                smartAccountAddress,
-                chainId: Number(chainId) || getDefaultChainId()
-            });
-            const agentMsg = {
-                id: Date.now() + 1,
-                role: 'agent',
-                content: data.reply || "No response received.",
-                time: fmtTime(),
-                toolCalls: data.toolCalls || []
-            };
-            setFinanceAgentMessages(prev => [...prev, agentMsg]);
-            setFinanceAgentHistory([...newHistory, { role: 'assistant', content: data.reply }]);
-            
-            if (data.portfolio) setPortfolio(data.portfolio);
-            if (data.marketPrices) setPrices(data.marketPrices);
-            if (data.aaveMarket) setAaveMarket(data.aaveMarket);
-        } catch (error) {
-            console.error("Financial agent request failed:", error);
-            setFinanceAgentMessages(prev => [...prev, {
-                id: Date.now() + 2,
-                role: 'agent',
-                content: getFriendlyErrorMessage(error, "Sorry, I could not refresh the latest financial context. Please try again."),
-                time: fmtTime()
-            }]);
-        } finally {
-            setIsFinancialLoading(false);
-        }
-    };
-
-    const sendMessage = async (text) => {
-        if (isFinancialAgent) {
-            await sendFinancialMessage(text);
-        } else {
-            await sendChatbotMessage(text);
-        }
-    };
+    const sendMessage = (text) => sendChatbotMessage(text);
 
     const handleRefreshFinancialContext = async () => {
         await loadFinancialContext({ force: true, includePlatformRefresh: true });
@@ -845,16 +791,14 @@ export default function UnifiedAgentView() {
             toast.error("Assistant name must be 2-40 characters.");
             return;
         }
-        // One assistant per capability. With a custom name and several capabilities, each gets the capability appended.
-        const nameFor = (scope) => {
-            if (!baseName) return "";
-            const full = selectedScopes.length > 1 ? `${baseName} (${scope.name})` : baseName;
-            return full.slice(0, 40);
-        };
-        if (selectedScopes.some((sc) => nameFor(sc) && agents.some((a) => !a.revoked && String(a.name || "").toLowerCase() === nameFor(sc).toLowerCase()))) {
+        // Everything ticked in one form is one assistant: one name, one chat, one entry in the list.
+        // Each capability still gets its own on-chain session with its own limit.
+        const assistantName = baseName || (selectedScopes.length > 1 ? "All rounder" : "");
+        if (assistantName && agents.some((a) => !a.revoked && String(a.name || "").toLowerCase() === assistantName.toLowerCase())) {
             toast.error("You already have an assistant with that name. Choose a different name.");
             return;
         }
+        const groupId = crypto.randomUUID();
 
         const recipients = parseRecipients(scopesConfig.native?.recipients);
         const usdcRecipients = parseRecipients(scopesConfig.erc20?.recipients);
@@ -896,7 +840,8 @@ export default function UnifiedAgentView() {
             //    session (allowlist + per-tx and cumulative limits + expiry) enforced on-chain.
             const created = [];
             for (const scope of selectedScopes) {
-                const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, nameFor(scope), {
+                const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, assistantName, {
+                    groupId,
                     validUntil,
                     recipients: scope.id === 'native' ? recipients : scope.id === 'erc20' ? usdcRecipients : undefined
                 });
@@ -980,41 +925,54 @@ export default function UnifiedAgentView() {
         }
     };
 
+    // Revokes the whole assistant: every permission (session) that belongs to it, in one account operation.
     const handleDeleteAgent = async (agentAddress) => {
         if (!agentAddress) return;
+        const assistant = assistants.find((a) => isAssistantMember(a, agentAddress));
+        const members = assistant?.members?.length
+            ? assistant.members
+            : agents.filter((a) => a.agentAddress?.toLowerCase() === agentAddress.toLowerCase());
+        if (members.length === 0) return;
         const confirmed = await confirmAction({
             title: "Revoke assistant?",
-            message: "This revokes the assistant on-chain and removes its signing key from the backend.",
+            message: members.length > 1
+                ? `This revokes all ${members.length} permissions of this assistant on-chain and removes their signing keys from the backend.`
+                : "This revokes the assistant on-chain and removes its signing key from the backend.",
             confirmLabel: "Revoke assistant",
             danger: true,
         });
         if (!confirmed) return;
         setIsDeleting(true);
         try {
-            const target = agents.find((a) => a.agentAddress?.toLowerCase() === agentAddress.toLowerCase());
-            if (!isSmartSessionAgent(target) || !target.revokeCall?.data) {
-                // Retired (pre-1.3.3) agents have no on-chain session on this account: just drop the record.
-                await deleteAgent(agentAddress, {});
-                if (agents.length <= 1) handleNewAgent();
+            const live = members.filter((m) => isSmartSessionAgent(m) && m.revokeCall?.data);
+            const isLastAssistant = assistants.length <= 1;
+            if (live.length === 0) {
+                // Retired (pre-1.3.3) agents have no on-chain session on this account: just drop the records.
+                for (const m of members) await deleteAgent(m.agentAddress, {});
+                if (isLastAssistant) handleNewAgent();
                 return;
             }
-            const callData = encodeERC7579Single(target.revokeCall.to, 0n, target.revokeCall.data);
+            const callData = live.length === 1
+                ? encodeERC7579Single(live[0].revokeCall.to, 0n, live[0].revokeCall.data)
+                : encodeERC7579Batch(live.map((m) => m.revokeCall.to), live.map(() => 0n), live.map((m) => m.revokeCall.data));
             const opHash = await buildAndSendAccountOp(signer, provider, smartAccountAddress, callData, env.ENTRY_POINT, env.K1_VALIDATOR, chainId);
-            trackOp(opHash, 'Revoke AI Agent', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
+            trackOp(opHash, 'Revoke AI Assistant', { calldata: callData, tags: [ActionTag.SESSION_KEY] });
 
             const receipt = await waitForReceipt(opHash);
-            if (!receipt?.success) throw new Error("Agent revocation failed or timed out.");
+            if (!receipt?.success) throw new Error("Assistant revocation failed or timed out.");
 
-            await deleteAgent(agentAddress, { txHashRevoke: opHash });
-            window.dispatchEvent(new CustomEvent("aa-session-key-agent-revoked", {
-                detail: { smartAccountAddress, chainId, agentAddress, txHashRevoke: opHash }
-            }));
-            if (agents.length <= 1) {
+            for (const m of members) {
+                await deleteAgent(m.agentAddress, { txHashRevoke: opHash });
+                window.dispatchEvent(new CustomEvent("aa-session-key-agent-revoked", {
+                    detail: { smartAccountAddress, chainId, agentAddress: m.agentAddress, txHashRevoke: opHash }
+                }));
+            }
+            if (isLastAssistant) {
                 handleNewAgent();
             }
         } catch (e) {
             console.error("Agent revoke failed:", e);
-            toast.error(getFriendlyErrorMessage(e, "We could not revoke this agent. Please check your wallet and try again."));
+            toast.error(getFriendlyErrorMessage(e, "We could not revoke this assistant. Please check your wallet and try again."));
         } finally {
             setIsDeleting(false);
         }
@@ -1101,8 +1059,13 @@ export default function UnifiedAgentView() {
         );
     }
 
-    const workspaceScope = SCOPES.find(s => s.id === activeAgent?.scope) || config.scope;
-    const workspaceLimit = activeAgent?.maxAmount || config.limit;
+    const activeScopes = (activeAgent?.scopes || []).map((id) => SCOPES.find((s) => s.id === id)).filter(Boolean);
+    const workspaceScope = activeScopes.length
+        ? { ...activeScopes[0], name: activeScopes.map((s) => s.name).join(" + "), suggestions: [...activeScopes.flatMap((s) => s.suggestions || []).slice(0, 4), 'What is my portfolio worth?'] }
+        : config.scope;
+    const workspaceLimit = activeAgent && activeAgent.members.length > 1
+        ? Object.entries(activeAgent.limits).map(([id, limit]) => `${id.toUpperCase()} ${limit}`).join(" · ")
+        : activeAgent?.maxAmount || config.limit;
 
     return (
         <div className="stage">
@@ -1144,7 +1107,7 @@ export default function UnifiedAgentView() {
                     {tab === "workspace" && (
                         <div className="pane">
                             <AgentWorkspace
-                                agents={agents}
+                                assistants={assistants}
                                 activeAgent={activeAgent}
                                 activeAgentAddress={activeAgentAddress}
                                 setActiveAgentAddress={setActiveAgentAddress}

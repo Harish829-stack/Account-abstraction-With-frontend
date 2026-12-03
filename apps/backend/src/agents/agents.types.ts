@@ -7,6 +7,8 @@ export interface CreateAgentInput {
   agentAddress: string;
   privateKey?: string;
   name?: string;
+  /** Optional: links agents created together so they are presented as one assistant. */
+  groupId?: string;
   scope: string;
   maxAmount?: string;
   maxValueWei?: string;
@@ -66,6 +68,7 @@ export interface AgentResponse {
   maxUses?: number;
   recipients?: string[];
   name?: string;
+  groupId?: string;
   scope: string;
   maxAmount?: string;
   maxValueWei: string;

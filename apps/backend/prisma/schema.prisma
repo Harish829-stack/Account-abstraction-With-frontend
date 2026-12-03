@@ -116,6 +116,8 @@ model SessionKey {
   smartAccount   SmartAccount @relation(fields: [smartAccountId], references: [id])
   keyAddress     String
   name           String?
+  /// Agents created together (one form submission) share a groupId: the owner sees them as one assistant.
+  groupId        String?
   scope          String       @default("custom")
   status         String       @default("pending")
   privateKey     String?
@@ -136,6 +138,7 @@ model SessionKey {
   updatedAt      DateTime     @updatedAt
 
   @@unique([smartAccountId, keyAddress])
+  @@index([smartAccountId, groupId])
 }
 
 model UserOperation {

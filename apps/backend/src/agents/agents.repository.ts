@@ -50,6 +50,7 @@ export class AgentsRepository {
         keyAddress,
         privateKey: input.privateKey,
         name: input.name,
+        groupId: input.groupId,
         scope: input.scope,
         status: "pending",
         allowedTargets: input.target ? [input.target] : [],

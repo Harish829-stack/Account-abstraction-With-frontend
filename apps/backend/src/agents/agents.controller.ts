@@ -9,6 +9,13 @@ import { AgentsService } from "./agents.service";
 import { AgentSigningService } from "./agent-signing.service";
 import type { AgentResponse, InternalAgentResponse } from "./agents.types";
 
+/** Opaque id linking agents created together; only a safe token shape is accepted. */
+function parseGroupId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(value)) throw new BadRequestException("groupId is invalid");
+  return value;
+}
+
 @Controller("agents")
 export class AgentsController {
   constructor(private readonly agentsService: AgentsService, private readonly signing: AgentSigningService) {}
@@ -36,6 +43,7 @@ export class AgentsController {
       ownerEoa: body.ownerEoa ? parseAddress(body.ownerEoa, "ownerEoa") : undefined,
       chainId: parseChainId(body.chainId),
       name: parseOptionalString(body.name, "name", 64),
+      groupId: parseGroupId(body.groupId),
       scope: parseOptionalString(body.scope, "scope", 32) || "custom",
       maxAmount: parseOptionalString(body.maxAmount, "maxAmount", 64),
       maxValueWei: parseOptionalString(body.maxValueWei, "maxValueWei", 128),

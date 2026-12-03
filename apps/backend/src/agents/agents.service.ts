@@ -29,13 +29,14 @@ export class AgentsService {
    * Agent names are what the owner sees in the picker, so they must be readable and unique among the account's
    * active agents (case-insensitive). No name given: "<Scope> Assistant", numbered when that is taken.
    */
-  private async resolveAgentName(smartAccountId: number, requested: string | undefined, scope: string): Promise<string> {
+  private async resolveAgentName(smartAccountId: number, requested: string | undefined, scope: string, groupId?: string): Promise<string> {
     // eslint-disable-next-line no-control-regex
     const clean = (requested ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
     if (clean && (clean.length < 2 || clean.length > 40)) throw new BadRequestException("Assistant name must be 2-40 characters");
     const existing = await this.agentsRepository.listAgents(smartAccountId);
     const taken = new Set(existing
-      .filter((a) => !a.revoked && a.status !== "revoked" && a.status !== "expired" && a.name)
+      // Members of the same group deliberately share one name.
+      .filter((a) => !a.revoked && a.status !== "revoked" && a.status !== "expired" && a.name && !(groupId && a.groupId === groupId))
       .map((a) => a.name!.toLowerCase()));
     if (clean) {
       if (taken.has(clean.toLowerCase())) throw new ConflictException(`You already have an assistant named "${clean}". Choose a different name.`);
@@ -63,7 +64,7 @@ export class AgentsService {
     const now = Math.floor(Date.now() / 1000);
     if (!input.validUntil || input.validUntil <= now) throw new BadRequestException("validUntil must be in the future");
     const account = await this.requireOrCreateAccount(input.smartAccountAddress, input.chainId, input.ownerEoa);
-    const name = await this.resolveAgentName(account.id, input.name, input.scope);
+    const name = await this.resolveAgentName(account.id, input.name, input.scope, input.groupId);
     const generated = await this.keys.createKey(input.smartAccountAddress, input.chainId);
     const contracts = Object.fromEntries(chain.contracts.map((c) => [c.key, c.address]));
     // Uniswap: the session's allowed call shape depends on the router (project mock vs Uniswap V3 SwapRouter02).
@@ -205,6 +206,7 @@ export class AgentsService {
       ...smart,
       agentAddress: agent.keyAddress,
       name: agent.name || undefined,
+      groupId: agent.groupId || undefined,
       scope: agent.scope,
       maxAmount: agent.maxAmount || undefined,
       maxValueWei: agent.maxValueWei,

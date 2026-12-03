@@ -3,6 +3,7 @@ import axios from "../utils/auth";
 import { useAppContext } from "./AppContext";
 import { getDefaultChainId } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
+import { groupAssistants, isAssistantMember } from "../utils/assistants";
 import { readStoredJson, StorageKey, subscribeToStorage, writeStoredJson } from "../utils/storage";
 
 const ChatbotContext = createContext();
@@ -24,6 +25,17 @@ export const ChatbotProvider = ({ children }) => {
     const activeAgent = useMemo(() => (
         agents.find((agent) => normalizeAddress(agent.agentAddress) === normalizeAddress(activeAgentAddress)) || null
     ), [agents, activeAgentAddress]);
+
+    const assistants = useMemo(() => groupAssistants(agents), [agents]);
+
+    // Keep the selection on an assistant's primary member so its chat and the dropdown always agree.
+    useEffect(() => {
+        if (!activeAgentAddress) return;
+        const owner = assistants.find((a) => isAssistantMember(a, activeAgentAddress));
+        if (owner && normalizeAddress(owner.agentAddress) !== normalizeAddress(activeAgentAddress)) {
+            setActiveAgentAddress(owner.agentAddress);
+        }
+    }, [assistants, activeAgentAddress]);
 
     const messages = activeAgentAddress ? messagesByAgent[normalizeAddress(activeAgentAddress)] || [] : [];
     const isAgentConfigured = agents.some((agent) => agent.authorized !== false);
@@ -221,6 +233,7 @@ export const ChatbotProvider = ({ children }) => {
             maxAmount,
             name,
             validUntil: extra.validUntil,
+            groupId: extra.groupId,
             budget: extra.budget,
             maxUses: extra.maxUses,
             recipients: extra.recipients
@@ -395,6 +408,7 @@ export const ChatbotProvider = ({ children }) => {
             clearMessages,
             isAgentConfigured,
             agentStatus,
+            assistants,
             createSessionAgent,
             authorizeAgent,
             deleteAgent,

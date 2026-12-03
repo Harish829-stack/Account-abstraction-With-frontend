@@ -34,6 +34,7 @@ const { validateToolCalls } = require('./toolValidation');
 const { createFinancialRouter, startProposalSweeper } = require('./financial/routes');
 const { createStore, createLock, createIdempotency, LockBusyError } = require('./kvStore');
 const { createChatHistory } = require('./chatHistory');
+const { looksLikeAction, groupMembers, unionTools, memberForTool, conversationKey } = require('./assistantGroup');
 const { createPendingActions } = require('./pendingActions');
 
 const chainRegistry = loadChains();
@@ -170,6 +171,7 @@ const publicAgentConfig = (agent) => {
     return {
         agentAddress: agent.agentAddress || agent.keyAddress,
         name: agent.name,
+        groupId: agent.groupId || null,
         scope: agent.scope,
         maxAmount: agent.maxAmount,
         authorized: status === 'active',
@@ -268,7 +270,7 @@ app.post('/health', (req, res) => {
 // Generate an agent keypair for a smart account and set its scope
 app.post('/api/agent/generate', async (req, res) => {
     try {
-        const { smartAccountAddress, scope, maxAmount, name, validUntil, budget, maxUses, recipients } = req.body;
+        const { smartAccountAddress, scope, maxAmount, name, groupId, validUntil, budget, maxUses, recipients } = req.body;
         const chainId = getRequestChainId(req);
         if (!smartAccountAddress || !scope) {
             return res.status(400).json({ error: 'Missing smartAccountAddress or scope' });
@@ -284,7 +286,8 @@ app.post('/api/agent/generate', async (req, res) => {
             : undefined;
         const agent = await agentStoreRequest('post', '/agents', {
             smartAccountAddress, ownerEoa: req.auth.address, chainId,
-            name: agentName, scope, maxAmount: maxAmount || '0',
+            name: agentName, groupId: typeof groupId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(groupId) ? groupId : undefined,
+            scope, maxAmount: maxAmount || '0',
             // Smart Sessions: the backend compiles these into the on-chain session
             validUntil, budget, maxUses, recipients
         });
@@ -356,7 +359,7 @@ app.patch('/api/agent/:smartAccountAddress/:agentAddress/authorize', async (req,
                 }
             );
             const agents = await listStoredAgents(req.params.smartAccountAddress, getRequestChainId(req));
-            await chatHistory.clear({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: req.params.agentAddress });
+            await clearAgentHistory(req, req.params.smartAccountAddress, req.params.agentAddress);
             return res.json({ agent, agents });
         } catch (error) {
             return res.status(error.response?.status || 500).json(toPublicError(error, 'We could not authorize the assistant.'));
@@ -384,7 +387,7 @@ app.patch('/api/agent/:smartAccountAddress/:agentAddress/revoke', async (req, re
                 }
             );
             const agents = await listStoredAgents(req.params.smartAccountAddress, getRequestChainId(req));
-            await chatHistory.clear({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: req.params.agentAddress });
+            await clearAgentHistory(req, req.params.smartAccountAddress, req.params.agentAddress);
             return res.json({ agent, agents });
         } catch (error) {
             return res.status(error.response?.status || 500).json(toPublicError(error, 'We could not revoke the assistant.'));
@@ -412,7 +415,7 @@ app.delete('/api/agent/:smartAccountAddress/:agentAddress', async (req, res) => 
                 }
             );
             const agents = await listStoredAgents(req.params.smartAccountAddress, getRequestChainId(req));
-            await chatHistory.clear({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: req.params.agentAddress });
+            await clearAgentHistory(req, req.params.smartAccountAddress, req.params.agentAddress);
             return res.json({ removed: true, agent, agents });
         } catch (error) {
             return res.status(error.response?.status || 500).json(toPublicError(error, 'We could not remove the assistant.'));
@@ -435,7 +438,7 @@ app.delete('/api/agent/:smartAccountAddress', async (req, res) => {
                 'delete',
                 `/agents/${encodeURIComponent(req.params.smartAccountAddress)}?chainId=${encodeURIComponent(getRequestChainId(req))}${txHashQuery(req.query.txHashRevoke)}`
             );
-            for (const a of previousAgents) await chatHistory.clear({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: a.agentAddress });
+            for (const a of previousAgents) await clearAgentHistory(req, req.params.smartAccountAddress, a.agentAddress, a);
             return res.json({ removed: true, agents });
         } catch (error) {
             return res.status(error.response?.status || 500).json(toPublicError(error, 'We could not remove the assistants.'));
@@ -523,17 +526,40 @@ app.post('/api/chat', async (req, res) => {
 
     const loaded = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress });
     if (loaded.error) return reply(loaded.error.status, loaded.error.body);
-    const { activeChainInfo, bundlerUrl, chainProvider, config } = loaded;
+    const { activeChainInfo, bundlerUrl, chainProvider } = loaded;
+    let config = loaded.config;
+    // One conversation per assistant, shared by all of its permissions.
+    const historyCtx = { owner: req.auth.address, chainId: requestedChainId, account: smartAccountAddress, agent: conversationKey(loaded.config) };
+    const remember = (answer) => chatHistory.append(historyCtx, message, answer);
+
+    // Questions (balances, earnings, advice) go to the financial assistant inside the same chat; requests to act stay here.
+    if (!looksLikeAction(message)) {
+        try {
+            const fin = await axios.post(`http://127.0.0.1:${PORT}/api/financial/chat`,
+                { message, smartAccountAddress, chainId: requestedChainId },
+                { headers: { Authorization: req.get('authorization') }, timeout: Number(process.env.FINANCIAL_DELEGATE_TIMEOUT_MS || 45000) });
+            const answer = typeof fin.data?.reply === 'string' && fin.data.reply ? fin.data.reply : 'I could not find an answer to that.';
+            await remember(answer);
+            return reply(200, { reply: answer, ops: [], source: 'financial', toolCalls: fin.data?.toolCalls || [],
+                portfolio: fin.data?.portfolio, marketPrices: fin.data?.marketPrices, aaveMarket: fin.data?.aaveMarket });
+        } catch (error) {
+            console.error('[Chat] Financial assistant request failed.');
+            return res.status(error.response?.status || 502).json(toPublicError(error, 'The assistant could not answer right now. Please try again.'));
+        }
+    }
+
     const pausedMessage = await readPause(smartAccountAddress, requestedChainId);
     if (pausedMessage) return res.status(403).json({ code: 'AGENTS_PAUSED', error: pausedMessage });
     const decision = (event, extra = {}) => reportDecision({ chainId: requestedChainId, smartAccountAddress, agentAddress: config.agentAddress, event, ...extra });
-    const historyCtx = { owner: req.auth.address, chainId: requestedChainId, account: smartAccountAddress, agent: config.agentAddress };
-    const remember = (answer) => chatHistory.append(historyCtx, message, answer);
+    // Every permission of this assistant that is currently usable.
+    const siblings = config.groupId ? await listStoredAgents(smartAccountAddress, requestedChainId).catch(() => null) : null;
+    const members = groupMembers(config, siblings || []);
+    const memberTools = (member) => toolsFor(member, localChain);
 
     try {
         // 1. Setup tools based on scope
         // Transfer tools are offered only when the owner granted recipients (none = Aave-only USDC assistant).
-        const tools = toolsFor(config, localChain);
+        const tools = unionTools(members, memberTools);
         const systemPrompt = SYSTEM_PROMPT;
 
         // 2. Call the model (bounded by the client timeout set on the Groq client)
@@ -558,6 +584,14 @@ app.post('/api/chat', async (req, res) => {
 
         // 3. Validate what the model returned (untrusted input): one action, an allowed tool, well-formed arguments,
         // granted recipient, amount within the per-transaction limit, repeat 1-5.
+        // Serve the action with the permission (member) that allows this tool; everything after runs exactly as for a single agent.
+        const wantedTool = responseMessage.tool_calls[0]?.function?.name;
+        const chosen = memberForTool(members, wantedTool, memberTools);
+        if (chosen && String(chosen.agentAddress).toLowerCase() !== String(config.agentAddress).toLowerCase()) {
+            const swapped = await loadAgentContext({ requestedChainId, localChain, smartAccountAddress, agentAddress: chosen.agentAddress });
+            if (swapped.error) return reply(swapped.error.status, swapped.error.body);
+            config = swapped.config;
+        }
         const promptHash = hashPrompt(MODEL_ID, systemPrompt, message);
         const checked = validateToolCalls(responseMessage.tool_calls, config, smartAccountAddress);
         if (!checked.ok) {
@@ -634,10 +668,20 @@ app.post('/api/chat', async (req, res) => {
     }
 });
 
+/** Drops the conversation of an assistant: its own key and, when it belongs to a group, the shared group key. */
+async function clearAgentHistory(req, account, agentAddress, known) {
+    const chainId = getRequestChainId(req);
+    const stored = known || await getStoredAgent(account, chainId, String(agentAddress || '')).catch(() => null);
+    const keys = new Set([agentAddress, conversationKey(stored || { agentAddress })]);
+    for (const agent of keys) await chatHistory.clear({ owner: req.auth.address, chainId, account, agent });
+}
+
 // Rehydrate the chat after the browser cache/storage was cleared, or on another device.
 app.get('/api/chat/history/:smartAccountAddress', async (req, res) => {
     if (!normalizeAddress(req.params.smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
-    const turns = await chatHistory.list({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: req.query.agentAddress });
+    const stored = await getStoredAgent(req.params.smartAccountAddress, getRequestChainId(req), String(req.query.agentAddress || '')).catch(() => null);
+    const turns = await chatHistory.list({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress,
+        agent: conversationKey(stored || { agentAddress: req.query.agentAddress }) });
     res.set('Cache-Control', 'no-store');
     return res.json({ turns });
 });
@@ -645,7 +689,7 @@ app.get('/api/chat/history/:smartAccountAddress', async (req, res) => {
 // "New chat" / logout.
 app.delete('/api/chat/history/:smartAccountAddress', async (req, res) => {
     if (!normalizeAddress(req.params.smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
-    await chatHistory.clear({ owner: req.auth.address, chainId: getRequestChainId(req), account: req.params.smartAccountAddress, agent: req.query.agentAddress });
+    await clearAgentHistory(req, req.params.smartAccountAddress, req.query.agentAddress);
     return res.json({ cleared: true });
 });
 
@@ -701,7 +745,7 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
         if (outcome.status < 300 && intent.recipient) {
             await kv.sadd(`paid-recipients:${requestedChainId}:${smartAccountAddress.toLowerCase()}:${action.agentAddress}`, intent.recipient.toLowerCase());
         }
-        if (outcome.status < 300) await chatHistory.markStale({ owner: req.auth.address, chainId: requestedChainId, account: smartAccountAddress, agent: action.agentAddress });
+        if (outcome.status < 300) await chatHistory.markStale({ owner: req.auth.address, chainId: requestedChainId, account: smartAccountAddress, agent: conversationKey(config) });
         return send(outcome.status, { ...outcome.body, preview });
     } catch (error) {
         console.error('[Chat] Confirmed action failed.');

@@ -42,7 +42,9 @@ function createChatHistory(kv, options = {}) {
         const g = String(agent || '').toLowerCase();
         const c = Number(chainId);
         const addr = /^0x[0-9a-f]{40}$/;
-        if (!addr.test(o) || !addr.test(a) || !addr.test(g) || !Number.isSafeInteger(c) || c <= 0) return null;
+        // The conversation is keyed by an agent address, or by "g-<groupId>" when the assistant has several permissions.
+        const agentOk = addr.test(g) || /^g-[a-z0-9-]{8,64}$/.test(g);
+        if (!addr.test(o) || !addr.test(a) || !agentOk || !Number.isSafeInteger(c) || c <= 0) return null;
         // One conversation per assistant: different assistants have different permissions and context.
         return `chat:${c}:${a}:${g}:${o}`;
     };

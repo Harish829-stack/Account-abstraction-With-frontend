@@ -52,7 +52,7 @@ describe("Smart Sessions agents", () => {
       findChainWithContracts: jest.fn(async () => chain),
       findSmartAccount: jest.fn(async () => ({ id: 1 })),
       upsertAgent: jest.fn(async (input: any, _id: number, raw: any) => {
-        const row = { keyAddress: input.agentAddress, name: input.name, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
+        const row = { keyAddress: input.agentAddress, name: input.name, groupId: input.groupId, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
           maxValueWei: input.maxValueWei, target: input.target, selector: "0x00000000", status: "pending", revoked: false,
           validAfter: input.validAfter, validUntil: input.validUntil, rawPermissions: raw, createdAt: new Date(), updatedAt: new Date() };
         rows.set(row.keyAddress, row); return row;
@@ -96,6 +96,15 @@ describe("Smart Sessions agents", () => {
       const first = await create({ name: "Savings" });
       Object.assign(rows.get(first.agentAddress), { revoked: true, status: "revoked" });
       await expect(create({ name: "Savings" })).resolves.toMatchObject({ name: "Savings" });
+    });
+
+    it("lets agents created together share one name via groupId, but not with other groups", async () => {
+      const a = await create({ name: "All rounder", groupId: "group-aaaa-1111" });
+      const b = await create({ name: "All rounder", groupId: "group-aaaa-1111" });
+      expect(a.groupId).toBe("group-aaaa-1111");
+      expect(b.name).toBe("All rounder");
+      await expect(create({ name: "All rounder", groupId: "group-bbbb-2222" })).rejects.toBeInstanceOf(ConflictException);
+      await expect(create({ name: "all rounder" })).rejects.toBeInstanceOf(ConflictException);
     });
 
     it("rejects names that are too short or too long", async () => {
