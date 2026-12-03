@@ -18,6 +18,7 @@ const factoryAbi = ss.nexus.factoryIface;
 describe("live account ownership", () => {
   let service: OwnershipService;
   beforeEach(() => {
+    process.env.OWNERSHIP_CACHE_TTL_MS = "0"; // these tests exercise the live check; caching has its own tests below
     rpc.mockReset();
     service = new OwnershipService({
       findChain: jest.fn().mockResolvedValue({ isActive: true, viewOnly: false, rpcUrl: "http://test-rpc" }),
@@ -65,5 +66,30 @@ describe("live account ownership", () => {
     await expect(service.requireOwner(session, ACCOUNT, 1)).rejects.toBeInstanceOf(ForbiddenException);
     rpc.mockResolvedValueOnce("0x1");
     await expect(service.requireOwner(session, ACCOUNT, 421614)).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+});
+
+describe("ownership verification cache", () => {
+  const build = () => new OwnershipService({ findChain: jest.fn().mockResolvedValue({ isActive: true, viewOnly: false, rpcUrl: "http://test-rpc" }) } as unknown as AuthRepository);
+  const answer = (owner: string) => rpc.mockResolvedValueOnce("0x66eee").mockResolvedValueOnce("0x1234").mockResolvedValueOnce(ownerAbi.encodeFunctionResult("getOwner", [owner]));
+  beforeEach(() => { rpc.mockReset(); process.env.OWNERSHIP_CACHE_TTL_MS = "60000"; });
+  afterAll(() => { delete process.env.OWNERSHIP_CACHE_TTL_MS; });
+
+  it("reads the chain once, then serves repeat requests from memory", async () => {
+    const service = build();
+    answer(OWNER);
+    await service.requireOwner(session, ACCOUNT, 421614);
+    await service.requireOwner(session, ACCOUNT, 421614);
+    await service.requireOwner(session, ACCOUNT, 421614);
+    expect(rpc).toHaveBeenCalledTimes(3);
+  });
+  it("never caches a refusal, and never lets one wallet use another's verification", async () => {
+    const service = build();
+    answer(OTHER);
+    await expect(service.requireOwner(session, ACCOUNT, 421614)).rejects.toBeInstanceOf(ForbiddenException);
+    answer(OWNER);
+    await expect(service.requireOwner(session, ACCOUNT, 421614)).resolves.toBeUndefined();
+    answer(OWNER);
+    await expect(service.requireOwner({ sub: OTHER, chainId: 421614 } as AuthSession, ACCOUNT, 421614)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
