@@ -5,11 +5,12 @@ import { useToast } from "./ToastContext";
 import { getInstalledModules, predictSmartAccountAddress } from "../utils/helpers";
 import {
   getAccountHistory,
+  getAccountOverview,
+  getEventStreamUrl,
   getUserOperation,
   saveUserOperation,
   submitActionEvent,
   syncAccountLedger,
-  syncAccountLedgerAndWait,
   upsertSmartAccount,
 } from "../utils/backendApi";
 import {
@@ -22,6 +23,7 @@ import {
 } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { authenticatedFetch, configureWalletAuth, clearWalletAuth } from "../utils/auth";
+import { connectEventStream } from "../utils/eventStream";
 import { ActionTag, expandActionTags, labelToActionTag, normalizeActionTags } from "../constants/actionTags";
 import { readStoredJson, readStoredString, removeStoredValue, StorageKey, subscribeToStorage, writeStoredJson, writeStoredString } from "../utils/storage";
 
@@ -261,7 +263,6 @@ export const AppProvider = ({ children }) => {
   const refreshLightDataRef = useRef(null);
   const lastRefreshAllAtRef = useRef(0);
   // Prevents event-driven refreshes from firing more than once per 30s
-  const lastEventRefreshAtRef = useRef(0);
   const tokenMetaCacheRef = useRef(new Map());
   const sharedDataInFlightRef = useRef(new Map());
   const [sharedDataCache, setSharedDataCache] = useState(() => readPersistedSharedDataCache());
@@ -470,61 +471,25 @@ export const AppProvider = ({ children }) => {
 
   const refreshPaymasterAllowance = useCallback(async ({ force = false } = {}) => {
     const key = getAccountDataKey();
-    if (!key || !provider || !smartAccountAddress || !paymasterAddress) return null;
-    const usdcAddress = getUsdcAddress();
-    if (!usdcAddress) return null;
+    if (!key || !smartAccountAddress || !chainId) return null;
 
+    // The backend keeps the allowance in its database (webhooks + scheduler) and pushes changes; no RPC here.
     return readCachedData("paymasterAllowance", key, async () => {
-      const usdc = new ethers.Contract(usdcAddress, ERC20_ABI, provider);
-      const allowance = await usdc.allowance(smartAccountAddress, paymasterAddress);
-      return ethers.formatUnits(allowance, 6);
+      const overview = await getAccountOverview({ smartAccountAddress, chainId });
+      return ethers.formatUnits(BigInt(overview?.ledger?.paymasterAllowanceWei || "0"), 6);
     }, { force });
-  }, [provider, smartAccountAddress, paymasterAddress, getUsdcAddress, getAccountDataKey, readCachedData]);
+  }, [chainId, smartAccountAddress, getAccountDataKey, readCachedData]);
 
-  const fetchRecentOps = async (saAddress = smartAccountAddress, _provider = provider) => {
-    if (!saAddress || !_provider) return;
+  // History comes from the backend database (the indexer and webhooks write it); there is no chain fallback.
+  const fetchRecentOps = async (saAddress = smartAccountAddress) => {
+    if (!saAddress) return;
     setLoadingOps(true);
     try {
-      const network = await _provider.getNetwork();
-      const opChain = getChainConfig(Number(network.chainId)) || currentChain;
-      try {
-        const backendOps = await getAccountHistory({
-          smartAccountAddress: saAddress,
-          chainId: opChain.chainId,
-          limit: 10,
-        });
-        if (Array.isArray(backendOps) && backendOps.length > 0) {
-          setRecentOps(backendOps);
-          return;
-        }
-      } catch (backendErr) {
-        console.warn("Backend history unavailable, falling back to explorer:", backendErr);
-      }
-
-      const entryPointAddress = SHARED_CONTRACTS.ENTRY_POINT;
-      if (!entryPointAddress) return;
-      
-      // The backend indexer is the source of history. The old explorer fallback shipped an Etherscan API key in the
-      // public bundle (VITE_ETHERSCAN_API_KEY), so only a small direct RPC read remains as the offline fallback.
-      let formattedOps = [];
-      const epContract = new ethers.Contract(entryPointAddress, IEntryPointABI, _provider);
-      const filter = epContract.filters.UserOperationEvent(null, saAddress);
-      const blockNum = await _provider.getBlockNumber();
-      const events = await epContract.queryFilter(filter, Math.max(0, blockNum - 9), blockNum);
-      const last10 = events.slice(-10).reverse();
-      
-      formattedOps = await Promise.all(last10.map(async (e) => {
-        return {
-          userOpHash: e.args[0],
-          status: e.args[4] ? 'Success' : 'Reverted',
-          txHash: e.transactionHash,
-          timestamp: null // Skip block timestamp fetch to save RPC calls
-        };
-      }));
-      
-      setRecentOps(formattedOps.slice(0, 10));
+      const opChainId = chainIdRef.current || chainId || currentChain?.chainId;
+      const backendOps = await getAccountHistory({ smartAccountAddress: saAddress, chainId: opChainId, limit: 10 });
+      if (Array.isArray(backendOps)) setRecentOps(backendOps);
     } catch (err) {
-      console.error("Error fetching UserOps:", err);
+      console.warn("Backend history unavailable; keeping what is on screen:", err);
     } finally {
       setLoadingOps(false);
     }
@@ -657,77 +622,34 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  // Re-fetch Smart Account details
-  const loadSmartAccountDetails = async (saAddress, _provider = provider, { includeContractDetails = true } = {}) => {
-    if (!saAddress || !_provider) return;
+  // Smart Account details, read from the backend database only. The backend keeps these rows fresh (Alchemy
+  // webhooks, the interval scheduler) and pushes `balance.changed` over the event stream, so this never triggers a
+  // chain read or a sync: opening a page or returning to a tab costs one database read.
+  const loadSmartAccountDetails = async (saAddress, { includeContractDetails = true } = {}) => {
+    if (!saAddress) return;
     try {
       const activeChainId = chainIdRef.current || chainId || currentChain?.chainId;
-      const contracts = getChainContracts(activeChainId);
-      try {
-        // Use sync-await on first load so DB is fresh before we fetch the portfolio
-        const ledger = await syncAccountLedgerAndWait({
-          smartAccountAddress: saAddress,
-          chainId: activeChainId,
-          actionTag: 'FULL_SYNC',
-        });
-        // After sync completes, force-refresh portfolio from fresh DB state
-        const portfolio = await refreshFinancialPortfolio({ force: true });
-        if (portfolio?.assets) {
-          const ethAsset = portfolio.assets.find(a => String(a.symbol).toUpperCase() === 'ETH');
-          const usdcAsset = portfolio.assets.find(a => String(a.symbol).toUpperCase() === 'USDC');
-          if (ethAsset) setSaETHBalance(ethAsset.balanceRaw);
-          if (usdcAsset) setSaUSDCBalance(usdcAsset.balanceRaw);
-        } else if (ledger) {
-          // Fallback: use ledger from sync-await response directly
-          if (ledger.ethBalanceWei) setSaETHBalance(ledger.ethBalanceWei);
-          if (ledger.usdcBalanceWei) setSaUSDCBalance(ledger.usdcBalanceWei);
-        }
-      } catch (err) {
-        console.warn("Failed to fetch SA balances from DB API, falling back to RPC:", err);
-        const balance = await _provider.getBalance(saAddress);
-        setSaETHBalance(balance.toString());
-        
-        const usdcAddress = contracts.usdcToken;
-        if (usdcAddress) {
-          try {
-            const usdc = new ethers.Contract(usdcAddress, ERC20_ABI, _provider);
-            const usdcBal = await usdc.balanceOf(saAddress);
-            setSaUSDCBalance(usdcBal.toString());
-          } catch {
-            setSaUSDCBalance("0");
-          }
-        }
-      }
+      const overview = await getAccountOverview({ smartAccountAddress: saAddress, chainId: activeChainId });
+      const ledger = overview?.ledger;
+      if (!ledger) return;
+      setSaETHBalance(ledger.ethBalanceWei ?? "0");
+      setSaUSDCBalance(ledger.usdcBalanceWei ?? "0");
 
       if (!includeContractDetails) return;
 
-      // Check if it exists for contract-specific details
-      const code = await _provider.getCode(saAddress);
-      if (code === "0x") {
+      if (!ledger.isDeployed) {
         setIsSmartAccountDeployed(false);
         setSmartAccountStatus("predicted");
         setSaEntryPointDeposit("0");
         setSaOwner("");
         return;
       }
-
       setIsSmartAccountDeployed(true);
       setSmartAccountStatus((prev) => (prev === "agent_ready" ? prev : "deployed"));
-
-      const entryPoint = new ethers.Contract(SHARED_CONTRACTS.ENTRY_POINT, IEntryPointABI, _provider);
-      const deposit = await entryPoint.balanceOf(saAddress);
-      setSaEntryPointDeposit(deposit.toString());
-
-      try {
-        const k1Address = SHARED_CONTRACTS.K1_VALIDATOR;
-        const k1Validator = new ethers.Contract(k1Address, K1ValidatorABI, _provider);
-        const owner = await k1Validator.getOwner(saAddress);
-        setSaOwner(owner);
-      } catch {
-        setSaOwner("Unknown (Error fetching owner)");
-      }
+      // The account's owner is the connected EOA that created it (the backend only serves it to that owner).
+      setSaOwner(eoaAddressRef.current || "");
     } catch (err) {
-      console.error("Error loading SA details:", err);
+      console.warn("Could not read smart account state from the backend; keeping what is on screen:", err);
     }
   };
 
@@ -857,8 +779,9 @@ export const AppProvider = ({ children }) => {
 
   // Shared refresh for all views — lightweight, used by event triggers
   // force=true is reserved for manual refresh buttons; event-driven calls must use force=false
+  // Database-only: used for pushed changes. It never reads the chain (the EOA's own balance is refreshed only
+  // by the full refresh below, on load and after the user's own transactions).
   const refreshLightData = async ({ force = false } = {}) => {
-    if (!provider) return;
     const now = Date.now();
     // Deduplicate in-flight calls
     if (refreshLightInFlightRef.current) return refreshLightInFlightRef.current;
@@ -867,9 +790,8 @@ export const AppProvider = ({ children }) => {
 
     refreshLightInFlightRef.current = (async () => {
       const refreshes = [];
-      if (eoaAddress) refreshes.push(loadEOABalances(eoaAddress, provider));
       if (smartAccountAddress) {
-        refreshes.push(loadSmartAccountDetails(smartAccountAddress, provider, { includeContractDetails: false }));
+        refreshes.push(loadSmartAccountDetails(smartAccountAddress, { includeContractDetails: false }));
         // Use force=false so shared cache throttle applies
         refreshes.push(refreshFinancialPortfolio({ force: false }));
         refreshes.push(refreshAaveData({ force: false }));
@@ -892,23 +814,9 @@ export const AppProvider = ({ children }) => {
   };
   refreshLightDataRef.current = refreshLightData;
 
-  useEffect(() => {
-    if (!provider) return undefined;
-    const refreshAfterReturn = () => {
-      void refreshLightDataRef.current?.({ force: false });
-    };
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') refreshAfterReturn();
-    };
-    window.addEventListener('focus', refreshAfterReturn);
-    window.addEventListener('online', refreshAfterReturn);
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => {
-      window.removeEventListener('focus', refreshAfterReturn);
-      window.removeEventListener('online', refreshAfterReturn);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
-    };
-  }, [provider, chainId, eoaAddress, smartAccountAddress]);
+  // Returning to a tab, regaining focus or coming back online deliberately does nothing: the page already holds
+  // the database state, and anything that changed while it was away arrives over the push stream below (which
+  // re-reads the database once when it reconnects).
 
   const refreshAllData = async ({ force = false } = {}) => {
     if (!provider) return;
@@ -921,8 +829,8 @@ export const AppProvider = ({ children }) => {
       const refreshes = [];
       if (eoaAddress) refreshes.push(loadEOABalances(eoaAddress, provider, { includeOwnership: true }));
       if (smartAccountAddress) {
-        refreshes.push(loadSmartAccountDetails(smartAccountAddress, provider, { includeContractDetails: true }));
-        refreshes.push(fetchRecentOps(smartAccountAddress, provider));
+        refreshes.push(loadSmartAccountDetails(smartAccountAddress, { includeContractDetails: true }));
+        refreshes.push(fetchRecentOps(smartAccountAddress));
         refreshes.push(refreshInstalledModules(smartAccountAddress, provider, null, { force }));
         refreshes.push(refreshFinancialPortfolio({ force }));
         refreshes.push(refreshAaveData({ force }));
@@ -950,29 +858,35 @@ export const AppProvider = ({ children }) => {
     }
   }, [provider, eoaAddress, smartAccountAddress, paymasterAddress]);
 
-  const invalidatePlatformData = useCallback((reason = "event") => {
-    const now = Date.now();
-    // Hard cap: ignore event-driven refreshes fired within 30s of the previous one
-    if (now - lastEventRefreshAtRef.current < 30_000) {
-      return;
-    }
-    lastEventRefreshAtRef.current = now;
-    console.info(`[AppContext] Refreshing platform state from ${reason}`);
-    markSharedDataStale();
-    // No force=true — let the throttle and in-flight guards inside refreshLightData apply
-    void refreshLightData({ force: false });
-  }, [markSharedDataStale, refreshLightData]);
-
-  // No browser-side chain event listeners: ethers' usdc.on(...) polls eth_getLogs from every open tab, which is
-  // the main source of RPC load. The backend indexes chain events (webhooks) into the DB, so the client only
-  // re-reads DB-backed state: slowly while the tab is visible, and on focus/online (handled above).
+  // Live updates: the backend pushes a small event whenever it changed something (balance, allowance, session or
+  // module state, UserOperation status). We answer each burst with one database read. No chain reads, no polling.
+  const pushRefreshTimerRef = useRef(null);
   useEffect(() => {
     if (!smartAccountAddress || !chainId) return undefined;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') invalidatePlatformData('periodic DB refresh');
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [chainId, smartAccountAddress, invalidatePlatformData]);
+    const url = getEventStreamUrl();
+    if (!url) return undefined;
+    const schedule = (event) => {
+      const mine = !event?.data?.account || String(event.data.account).toLowerCase() === smartAccountAddress.toLowerCase();
+      if (!mine) return;
+      if (pushRefreshTimerRef.current) return; // coalesce a burst into a single read
+      pushRefreshTimerRef.current = window.setTimeout(() => {
+        pushRefreshTimerRef.current = null;
+        markSharedDataStale();
+        void refreshLightDataRef.current?.({ force: true });
+        if (event.type?.startsWith('userop.')) void fetchRecentOps(smartAccountAddress);
+      }, 800);
+    };
+    const close = connectEventStream({
+      url,
+      fetchImpl: (target, init) => authenticatedFetch(target, init),
+      onEvent: schedule,
+    });
+    return () => {
+      close();
+      if (pushRefreshTimerRef.current) window.clearTimeout(pushRefreshTimerRef.current);
+      pushRefreshTimerRef.current = null;
+    };
+  }, [chainId, smartAccountAddress]);
 
   // Global background poller — polls every 3s for all pending tracked ops
   const setCurrentViewRef = useRef(null);
@@ -1006,7 +920,7 @@ export const AppProvider = ({ children }) => {
       refreshes.push(refreshInstalledModules(smartAccountAddressRef.current, providerRef.current, null, { force: true }));
     }
     if (resources.includes(ActionTag.DEPLOYMENT)) {
-      refreshes.push(loadSmartAccountDetails(smartAccountAddressRef.current, providerRef.current, { includeContractDetails: true }));
+      refreshes.push(loadSmartAccountDetails(smartAccountAddressRef.current, { includeContractDetails: true }));
     }
     if (resources.includes(ActionTag.MARKET_PRICES)) {
       markSharedDataStale(['prices']);

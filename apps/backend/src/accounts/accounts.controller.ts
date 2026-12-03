@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Query, Req } from "@nestjs/common";
 import type { AuthRequest } from "../auth/auth.guard";
 import {
   parseAddress,
@@ -19,10 +19,12 @@ export class AccountsController {
   ) {}
 
   @Post("upsert")
-  async upsertSmartAccount(@Body() body: Record<string, unknown>): Promise<SmartAccountResponse> {
+  async upsertSmartAccount(@Body() body: Record<string, unknown>, @Req() req: AuthRequest): Promise<SmartAccountResponse> {
+    const ownerEoa = parseAddress(body.ownerEoa, "ownerEoa");
+    if (ownerEoa.toLowerCase() !== req.auth.sub.toLowerCase()) throw new ForbiddenException("ownerEoa must be the signed-in wallet");
     return this.accountsService.upsertSmartAccount({
       address: parseAddress(body.address, "address"),
-      ownerEoa: parseAddress(body.ownerEoa, "ownerEoa"),
+      ownerEoa,
       chainId: parseChainId(body.chainId),
       salt: parseOptionalHex(body.salt, "salt") || "0x",
       deployedAt: parseOptionalDate(body.deployedAt, "deployedAt")

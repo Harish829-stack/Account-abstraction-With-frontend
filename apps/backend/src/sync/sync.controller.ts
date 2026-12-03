@@ -1,4 +1,5 @@
-import { Controller, Post, Param, Body, HttpCode, HttpStatus, BadRequestException } from "@nestjs/common";
+import { Controller, Post, Param, Body, HttpCode, HttpStatus, BadRequestException, HttpException, NotFoundException, Req } from "@nestjs/common";
+import type { AuthRequest } from "../auth/auth.guard";
 import { SyncService, VALID_ACTION_TAGS } from "./sync.service";
 import { AccountsRepository } from "../accounts/accounts.repository";
 import { isActionTag, type ActionTag } from "../common/action-tags";
@@ -11,12 +12,32 @@ function requireSupportedChain(chainId: number): void {
   }
 }
 
+/** Per-owner request budget for the sync endpoints (in memory; each instance counts its own traffic). */
+const SYNC_LIMIT = Number(process.env.SYNC_ENDPOINT_LIMIT_PER_MIN) > 0 ? Number(process.env.SYNC_ENDPOINT_LIMIT_PER_MIN) : 20;
+const SYNC_WINDOW_MS = 60_000;
+
 @Controller("accounts")
 export class SyncController {
+  private readonly hits = new Map<string, number[]>();
+
   constructor(
     private readonly syncService: SyncService,
     private readonly repo: AccountsRepository,
   ) {}
+
+  /** Only the account's owner may trigger a chain read for it, and only so often: each sync costs RPC calls. */
+  private async authorize(req: AuthRequest, address: string, chainId: number): Promise<void> {
+    const owner = req.auth.sub.toLowerCase();
+    const account = await this.repo.findSmartAccount(address, chainId);
+    if (!account || account.ownerEoa.toLowerCase() !== owner) throw new NotFoundException("Smart account not found");
+    const now = Date.now();
+    const key = `${owner}:${chainId}:${address.toLowerCase()}`;
+    const recent = (this.hits.get(key) ?? []).filter((at) => now - at < SYNC_WINDOW_MS);
+    if (recent.length >= SYNC_LIMIT) throw new HttpException("Too many sync requests for this account", HttpStatus.TOO_MANY_REQUESTS);
+    recent.push(now);
+    this.hits.set(key, recent);
+    if (this.hits.size > 5_000) for (const [k, v] of this.hits) if (v.every((at) => now - at >= SYNC_WINDOW_MS)) this.hits.delete(k);
+  }
 
   /**
    * POST /accounts/:address/sync
@@ -28,11 +49,13 @@ export class SyncController {
   @HttpCode(HttpStatus.ACCEPTED)
   async syncAccount(
     @Param("address") address: string,
-    @Body() body: Record<string, unknown>
+    @Body() body: Record<string, unknown>,
+    @Req() req: AuthRequest
   ): Promise<{ queued: true }> {
     const saAddress = parseAddress(address, "address");
     const chainId   = parseChainId(body.chainId);
     requireSupportedChain(chainId);
+    await this.authorize(req, saAddress, chainId);
     const txHash    = parseOptionalString(body.txHash, "txHash", 66);
 
     const rawTags = Array.isArray(body.actionTags) ? body.actionTags : [body.actionTag];
@@ -59,11 +82,13 @@ export class SyncController {
   @HttpCode(HttpStatus.OK)
   async syncAccountAndWait(
     @Param("address") address: string,
-    @Body() body: Record<string, unknown>
+    @Body() body: Record<string, unknown>,
+    @Req() req: AuthRequest
   ) {
     const saAddress = parseAddress(address, "address");
     const chainId   = parseChainId(body.chainId);
     requireSupportedChain(chainId);
+    await this.authorize(req, saAddress, chainId);
     const txHash    = parseOptionalString(body.txHash, "txHash", 66);
 
     const rawTags = Array.isArray(body.actionTags)

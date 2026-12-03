@@ -80,6 +80,22 @@ export async function getAccountHistory({ smartAccountAddress, chainId, limit = 
   return request(`/accounts/${smartAccountAddress}/history?${params.toString()}`);
 }
 
+/**
+ * Everything the wallet shows about an account's chain state (balances, allowance, deployed, modules flag, market),
+ * read from the backend database. No RPC and no sync trigger: the backend keeps it fresh and pushes changes.
+ */
+export async function getAccountOverview({ smartAccountAddress, chainId }) {
+  if (!smartAccountAddress || !chainId) return null;
+  const params = new URLSearchParams({ chainId: String(chainId) });
+  return request(`/accounts/${smartAccountAddress}/overview?${params.toString()}`);
+}
+
+/** URL of the live push stream (Server-Sent Events). */
+export function getEventStreamUrl() {
+  const base = getApiBase();
+  return base ? `${base}/events/stream` : null;
+}
+
 export async function getDashboardSummary({ smartAccountAddress, chainId }) {
   const params = new URLSearchParams({ chainId: String(chainId) });
   return request(`/dashboard/${smartAccountAddress}?${params.toString()}`);

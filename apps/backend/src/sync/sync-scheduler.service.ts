@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { AccountsRepository } from "../accounts/accounts.repository";
+import { onAccountCreated } from "../common/account-events";
 import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { webhookPath } from "../common/webhook-path";
 import { RedisService } from "../redis/redis.service";
@@ -90,7 +91,13 @@ export class SyncSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly redis: RedisService
   ) {}
 
+  private stopListening: (() => void) | undefined;
+
   onModuleInit(): void {
+    // A new account is read right away (coalesced by SyncService) instead of waiting for the next scheduler pass.
+    this.stopListening = onAccountCreated(({ address, chainId }) => {
+      void this.sync.syncAccount(address, chainId, "FULL_SYNC").catch((error: Error) => this.logger.warn(`Initial sync of ${address} failed: ${error.message.slice(0, 160)}`));
+    });
     if (!this.config.enabled) return;
     this.first = setTimeout(() => void this.tick(), this.config.startupDelayMs);
     this.first.unref?.();
@@ -100,6 +107,7 @@ export class SyncSchedulerService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopListening?.();
     if (this.first) clearTimeout(this.first);
     if (this.timer) clearInterval(this.timer);
   }

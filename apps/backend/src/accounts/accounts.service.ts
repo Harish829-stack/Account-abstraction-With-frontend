@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { announceAccountCreated } from "../common/account-events";
 import { AccountsRepository } from "./accounts.repository";
 import type { SmartAccountResponse, UpsertSmartAccountInput, UserOperationHistoryItem } from "./accounts.types";
 
@@ -8,7 +9,14 @@ export class AccountsService {
 
   async upsertSmartAccount(input: UpsertSmartAccountInput): Promise<SmartAccountResponse> {
     await this.requireChain(input.chainId);
+    const existing = await this.accountsRepository.findSmartAccount(input.address, input.chainId);
+    // An account's owner is fixed at creation: its address is derived from the owner, and the owner check on every
+    // read and sync endpoint relies on this row. Re-registering it under another owner would hand it over.
+    if (existing && existing.ownerEoa.toLowerCase() !== input.ownerEoa.toLowerCase()) {
+      throw new ForbiddenException("Smart account is registered to a different owner");
+    }
     const account = await this.accountsRepository.upsertSmartAccount(input);
+    if (!existing) announceAccountCreated({ address: account.address, chainId: account.chainId });
     return this.serializeSmartAccount(account);
   }
 

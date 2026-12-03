@@ -7,6 +7,7 @@ import { sendUserOperation, estimateUserOperationGas, getDynamicGasFees, applyBu
 import { useToast } from '../context/ToastContext';
 import { Fuel, ShieldCheck, Zap, Info, ArrowUpRight, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../utils/errors';
+import { SHARED_CONTRACTS } from '../config/chains';
 import { ActionTag } from '../constants/actionTags';
 
 export default function PaymasterView() {
@@ -60,7 +61,15 @@ export default function PaymasterView() {
       const requiredPrefundEth = parseFloat(ethers.formatEther(requiredPrefundWei));
 
       const saBalanceEth = parseFloat(ethers.formatEther(saETHBalance || "0"));
-      const saDepositEth = parseFloat(ethers.formatEther(saEntryPointDeposit || "0"));
+      // The EntryPoint deposit is not tracked by the backend; read it once here, at the moment the user acts.
+      let depositWei = saEntryPointDeposit || "0";
+      try {
+        const entryPoint = new ethers.Contract(SHARED_CONTRACTS.ENTRY_POINT, IEntryPointABI, provider);
+        depositWei = (await entryPoint.balanceOf(smartAccountAddress)).toString();
+      } catch (depositError) {
+        console.warn("Could not read the EntryPoint deposit; using the balance only:", depositError);
+      }
+      const saDepositEth = parseFloat(ethers.formatEther(depositWei));
       const totalAvailableEth = saBalanceEth + saDepositEth;
 
       if (totalAvailableEth < requiredPrefundEth) {
