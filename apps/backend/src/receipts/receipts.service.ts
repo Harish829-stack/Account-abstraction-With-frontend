@@ -6,6 +6,7 @@ import { parseUserOperationEventSuccess, USER_OPERATION_EVENT_TOPIC } from "../c
 import { EventBus } from "../events/event-bus";
 import { ReceiptsRepository } from "./receipts.repository";
 import type { ReceiptPollSummary, UserOperationReceiptResult } from "./receipts.types";
+import { LogThrottle, throttled } from "../common/log-throttle";
 
 type PendingUserOperation = UserOperation & { smartAccount: SmartAccount; chain: Chain };
 type Outcome = "confirmed" | "reverted" | "dropped" | "pending";
@@ -51,6 +52,7 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
   private readonly leaseMs = this.readPositiveEnv("USEROP_RECEIPT_LEASE_MS", 120_000);
   private interval: NodeJS.Timeout | undefined;
   private isPolling = false;
+  private readonly pollFailures = new LogThrottle(30_000);
 
   constructor(
     private readonly receiptsRepository: ReceiptsRepository,
@@ -78,6 +80,7 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
     this.isPolling = true;
     try {
       const ops = await this.receiptsRepository.listDue(this.batchSize, now);
+      this.pollFailures.reset("poll");
       for (const op of ops) {
         if (!(await this.receiptsRepository.lease(op.hash, this.leaseMs, now).catch(() => false))) continue;
         summary.scanned += 1;
@@ -92,7 +95,7 @@ export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
         }
       }
     } catch (error) {
-      this.logger.warn(`Receipt poll failed: ${(error as Error).message}`);
+      throttled(this.pollFailures, "poll", `Receipt poll failed: ${(error as Error).message}`, (line) => this.logger.warn(line));
     } finally {
       this.isPolling = false;
     }

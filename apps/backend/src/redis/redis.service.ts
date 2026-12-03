@@ -1,17 +1,21 @@
 import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy, ServiceUnavailableException } from "@nestjs/common";
 import Redis from "ioredis";
+import { LogThrottle, throttled } from "../common/log-throttle";
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private readonly client: Redis | null;
+  /** A Redis outage fails every command; log it once per window with a count instead of once per command. */
+  private readonly outages = new LogThrottle(Number(process.env.REDIS_LOG_THROTTLE_MS) > 0 ? Number(process.env.REDIS_LOG_THROTTLE_MS) : 30_000);
 
   constructor() {
     const redisUrl = process.env.REDIS_URL;
     this.client = this.createClient(redisUrl);
     this.client?.on("error", (error) => {
-      this.logger.warn(`Redis connection error: ${error.message}`);
+      throttled(this.outages, "connection", `Redis connection error: ${error.message}`, (line) => this.logger.warn(line));
     });
+    this.client?.on("ready", () => this.outages.reset("connection"));
   }
 
   async get(key: string): Promise<string | null> {
@@ -23,7 +27,7 @@ export class RedisService implements OnModuleDestroy {
       // and turns an optional cache outage into an HTTP 500.
       return await this.client.get(key);
     } catch (error) {
-      this.logger.warn(`Redis get failed for ${key}: ${(error as Error).message}`);
+      throttled(this.outages, "get", `Redis get failed for ${key}: ${(error as Error).message}`, (line) => this.logger.warn(line));
       return null;
     }
   }
@@ -34,7 +38,7 @@ export class RedisService implements OnModuleDestroy {
       await this.connect();
       await this.client.set(key, JSON.stringify(value), "EX", ttlSeconds);
     } catch (error) {
-      this.logger.warn(`Redis set failed for ${key}: ${(error as Error).message}`);
+      throttled(this.outages, "set", `Redis set failed for ${key}: ${(error as Error).message}`, (line) => this.logger.warn(line));
     }
   }
 
@@ -44,7 +48,7 @@ export class RedisService implements OnModuleDestroy {
       await this.connect();
       await this.client.del(key);
     } catch (error) {
-      this.logger.warn(`Redis del failed for ${key}: ${(error as Error).message}`);
+      throttled(this.outages, "del", `Redis del failed for ${key}: ${(error as Error).message}`, (line) => this.logger.warn(line));
     }
   }
 
@@ -54,7 +58,7 @@ export class RedisService implements OnModuleDestroy {
       await this.connect();
       await this.client.publish(channel, JSON.stringify(payload));
     } catch (error) {
-      this.logger.warn(`Redis publish failed for ${channel}: ${(error as Error).message}`);
+      throttled(this.outages, "publish", `Redis publish failed for ${channel}: ${(error as Error).message}`, (line) => this.logger.warn(line));
     }
   }
 
@@ -65,7 +69,7 @@ export class RedisService implements OnModuleDestroy {
       const pong = await this.client.ping();
       return pong === "PONG" ? "ok" : "error";
     } catch (error) {
-      this.logger.warn(`Redis ping failed: ${(error as Error).message}`);
+      throttled(this.outages, "ping", `Redis ping failed: ${(error as Error).message}`, (line) => this.logger.warn(line));
       return "error";
     }
   }

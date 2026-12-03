@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { ethers } from "ethers";
 import { IEntryPointABI, SmartAccountABI, ERC20_ABI, K1ValidatorABI, MultisigABI } from "../utils/abis";
 import { useToast } from "./ToastContext";
-import { getUserOpReceipt } from "../utils/bundler";
 import { getInstalledModules, predictSmartAccountAddress } from "../utils/helpers";
 import {
   getAccountHistory,
@@ -37,11 +36,6 @@ const EMPTY_SHARED_DATA_CACHE = {
   aave: {},
   paymasterAllowance: {},
 };
-const ERC20_EVENT_ABI = [
-  ...ERC20_ABI,
-  "event Transfer(address indexed from, address indexed to, uint256 value)",
-  "event Approval(address indexed owner, address indexed spender, uint256 value)",
-];
 
 function readPersistedSharedDataCache() {
   try {
@@ -969,57 +963,16 @@ export const AppProvider = ({ children }) => {
     void refreshLightData({ force: false });
   }, [markSharedDataStale, refreshLightData]);
 
+  // No browser-side chain event listeners: ethers' usdc.on(...) polls eth_getLogs from every open tab, which is
+  // the main source of RPC load. The backend indexes chain events (webhooks) into the DB, so the client only
+  // re-reads DB-backed state: slowly while the tab is visible, and on focus/online (handled above).
   useEffect(() => {
-    if (!provider || !chainId) return;
-    const usdcAddress = getUsdcAddress();
-    if (!usdcAddress) return;
-
-    // Deliberately exclude paymasterAddress: it is a global shared contract used by
-    // all users on the network. Including it caused every other user's USDC payment
-    // to trigger a refresh storm in this client.
-    const watchedAddresses = [eoaAddress, smartAccountAddress]
-      .filter(Boolean)
-      .map((address) => address.toLowerCase());
-    if (watchedAddresses.length === 0) return;
-
-    const usdc = new ethers.Contract(usdcAddress, ERC20_EVENT_ABI, provider);
-    const listeners = [];
-    let refreshTimer = null;
-
-    // Debounce: collapse rapid back-to-back events into a single refresh
-    const scheduleRefresh = (reason) => {
-      window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(() => {
-        invalidatePlatformData(reason);
-      }, 2000); // increased from 1200ms to further reduce burst calls
-    };
-    const addListener = (eventName, handler) => {
-      usdc.on(eventName, handler);
-      listeners.push([eventName, handler]);
-    };
-    const addressMatches = (value) => value && watchedAddresses.includes(String(value).toLowerCase());
-    const onTransfer = (from, to) => {
-      if (addressMatches(from) || addressMatches(to)) {
-        scheduleRefresh("USDC transfer event");
-      }
-    };
-    const onApproval = (owner, spender) => {
-      if (addressMatches(owner) || addressMatches(spender)) {
-        scheduleRefresh("USDC approval event");
-      }
-    };
-
-    addListener("Transfer", onTransfer);
-    addListener("Approval", onApproval);
-
-    return () => {
-      window.clearTimeout(refreshTimer);
-      listeners.forEach(([eventName, handler]) => {
-        usdc.off(eventName, handler);
-      });
-    };
-  // paymasterAddress intentionally excluded from deps — see comment above
-  }, [provider, chainId, eoaAddress, smartAccountAddress, getUsdcAddress, invalidatePlatformData]);
+    if (!smartAccountAddress || !chainId) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') invalidatePlatformData('periodic DB refresh');
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [chainId, smartAccountAddress, invalidatePlatformData]);
 
   // Global background poller — polls every 3s for all pending tracked ops
   const setCurrentViewRef = useRef(null);
@@ -1180,47 +1133,8 @@ export const AppProvider = ({ children }) => {
           continue;
         }
 
-        try {
-          // Step 1: Try the bundler's eth_getUserOperationReceipt API first (fast path)
-          const result = await getUserOpReceipt(op.opHash, chainIdRef.current);
-          if (result && result.receipt) {
-            if (result.success === false) {
-              markReverted(op.opHash, result.receipt.transactionHash, op.label);
-            } else {
-              markConfirmed(op.opHash, result.receipt.transactionHash, op.label, op.tags);
-            }
-            continue;
-          }
-
-          // Step 2: Bundler returned null — fall back to querying EntryPoint logs on-chain
-          // This handles the case where the bundler has pruned the op from its mempool
-          // but the tx was actually mined on-chain.
-          const _provider = providerRef.current;
-          const entryPointAddress = SHARED_CONTRACTS.ENTRY_POINT;
-          if (_provider && entryPointAddress) {
-            try {
-              const epContract = new ethers.Contract(entryPointAddress, IEntryPointABI, _provider);
-              const currentBlock = await _provider.getBlockNumber();
-              // Search last 150 blocks (infura testnet strict limit)
-              const fromBlock = Math.max(0, currentBlock - 150);
-              const filter = epContract.filters.UserOperationEvent(op.opHash);
-              const events = await epContract.queryFilter(filter, fromBlock, currentBlock);
-              if (events.length > 0) {
-                const txHash = events[0].transactionHash;
-                const eventSuccess = events[0].args?.success;
-                if (eventSuccess === false) {
-                  markReverted(op.opHash, txHash, op.label);
-                } else {
-                  markConfirmed(op.opHash, txHash, op.label, op.tags);
-                }
-              }
-            } catch (onChainErr) {
-              console.warn(`[Tracker] On-chain fallback check failed for ${op.opHash.slice(0, 10)}...:`, onChainErr);
-            }
-          }
-        } catch (err) {
-          console.warn(`[Tracker] Error polling receipt for ${op.opHash}:`, err);
-        }
+        // No browser-side bundler/EntryPoint RPC fallback: the backend receipt worker confirms ops from the chain and
+        // the status above comes from the DB. An op the backend never settles is shown as dropped after the timeout.
       }
     }, POLL_INTERVAL_MS);
 

@@ -134,6 +134,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
     erc20: { enabled: false, limit: "10", recipients: "" }
   });
   const [validityDays, setValidityDays] = useState(DEFAULT_AGENT_VALIDITY_DAYS);
+  const [assistantName, setAssistantName] = useState("");
 
   const handleToggle = (id) => {
     setScopesConfig(prev => ({
@@ -299,11 +300,25 @@ function CreateAssistantStep({ onCreate, isCreating }) {
         <span className="field__suffix">days</span>
       </div>
 
+      <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
+        <p className="label" style={{ margin: '0 0 6px' }}>
+          Assistant name <span className="label__muted">(optional, shown in the assistant list)</span>
+        </p>
+        <input
+          className="field__input"
+          type="text"
+          maxLength={40}
+          placeholder="e.g. Rent payer"
+          value={assistantName}
+          onChange={(e) => setAssistantName(e.target.value)}
+        />
+      </div>
+
       <button 
         className="agent-btn" 
         style={{ marginTop: '16px' }} 
         disabled={isCreating || !hasAnySelected} 
-        onClick={() => onCreate?.({ scopesConfig, validityDays })}
+        onClick={() => onCreate?.({ scopesConfig, validityDays, name: assistantName })}
       >
         {isCreating ? <SpinnerIcon /> : <CheckCircle />}
         {isCreating ? 'Creating & Authorizing Assistants...' : 'Create & Authorize Assistants'}
@@ -542,6 +557,7 @@ function AgentWorkspace({
               <span className="avatar avatar--bot"><BotIcon size={15} /></span>
               <div className="stack">
                 <div className="bubble markdown-body"><SafeMarkdown>{m.content}</SafeMarkdown></div>
+                {m.outdated && <small style={{ opacity: 0.6 }}>Earlier answer. Balances may have changed since.</small>}
                 {m.pendingAction && (
                   <PendingActionCard action={m.pendingAction} onResolve={onResolvePendingAction} />
                 )}
@@ -814,7 +830,7 @@ export default function UnifiedAgentView() {
         setVisited(v => [...new Set([...v, "setup"])]);
     };
 
-    const handleCreateAssistant = async ({ scopesConfig, validityDays }) => {
+    const handleCreateAssistant = async ({ scopesConfig, validityDays, name }) => {
         const parsedValidityDays = Number(validityDays || DEFAULT_AGENT_VALIDITY_DAYS);
         if (!Number.isFinite(parsedValidityDays) || parsedValidityDays < 1 || parsedValidityDays > 365) {
             toast.error("Assistant access duration must be between 1 and 365 days.");
@@ -823,6 +839,22 @@ export default function UnifiedAgentView() {
 
         const selectedScopes = SCOPES.filter(s => scopesConfig[s.id].enabled);
         if (selectedScopes.length === 0) return;
+
+        const baseName = String(name || "").replace(/\s+/g, " ").trim();
+        if (baseName && (baseName.length < 2 || baseName.length > 40)) {
+            toast.error("Assistant name must be 2-40 characters.");
+            return;
+        }
+        // One assistant per capability. With a custom name and several capabilities, each gets the capability appended.
+        const nameFor = (scope) => {
+            if (!baseName) return "";
+            const full = selectedScopes.length > 1 ? `${baseName} (${scope.name})` : baseName;
+            return full.slice(0, 40);
+        };
+        if (selectedScopes.some((sc) => nameFor(sc) && agents.some((a) => !a.revoked && String(a.name || "").toLowerCase() === nameFor(sc).toLowerCase()))) {
+            toast.error("You already have an assistant with that name. Choose a different name.");
+            return;
+        }
 
         const recipients = parseRecipients(scopesConfig.native?.recipients);
         const usdcRecipients = parseRecipients(scopesConfig.erc20?.recipients);
@@ -864,7 +896,7 @@ export default function UnifiedAgentView() {
             //    session (allowlist + per-tx and cumulative limits + expiry) enforced on-chain.
             const created = [];
             for (const scope of selectedScopes) {
-                const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, `${scope.name} Assistant`, {
+                const agent = await createSessionAgent(scope.id, scopesConfig[scope.id].limit, nameFor(scope), {
                     validUntil,
                     recipients: scope.id === 'native' ? recipients : scope.id === 'erc20' ? usdcRecipients : undefined
                 });

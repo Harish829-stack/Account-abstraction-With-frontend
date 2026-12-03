@@ -1,8 +1,44 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import type { UpsertSmartAccountInput } from "./accounts.types";
 import type { LedgerPatch, MarketDataPatch } from "../common/chain-reader";
 import { ACCOUNT_ORDER, accountWhere, addressEquals } from "../common/account-lookup";
+
+/**
+ * Cached ledger fields grouped by what one read answers. Each group carries the block it was read at, so a late answer
+ * from a lagging node (or a slower, older sync) cannot overwrite a newer value.
+ */
+export const LEDGER_FIELD_GROUPS = {
+  eth: ["ethBalanceWei"],
+  usdc: ["usdcBalanceWei"],
+  allowance: ["paymasterAllowanceWei"],
+  deployed: ["isDeployed"],
+  session: ["hasSessionKeyModule"],
+  aave: ["aaveDepositedWei", "aaveEarningsWei"]
+} as const satisfies Record<string, readonly (keyof LedgerPatch)[]>;
+
+type LedgerGroup = keyof typeof LEDGER_FIELD_GROUPS;
+type LedgerBlocks = Partial<Record<LedgerGroup, [number, number]>>;
+
+/** A recorded block older than this no longer blocks writes: covers reorgs and a dev chain that was reset. */
+const GUARD_TTL_MS = Number(process.env.LEDGER_BLOCK_GUARD_TTL_MS) > 0 ? Number(process.env.LEDGER_BLOCK_GUARD_TTL_MS) : 120_000;
+
+export function parseLedgerBlocks(value: unknown): LedgerBlocks {
+  const out: LedgerBlocks = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const group of Object.keys(LEDGER_FIELD_GROUPS) as LedgerGroup[]) {
+    const entry = (value as Record<string, unknown>)[group];
+    if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && Number.isSafeInteger(entry[1])) out[group] = [entry[0] as number, entry[1] as number];
+  }
+  return out;
+}
+
+export interface GuardedLedgerResult {
+  applied: LedgerGroup[];
+  /** Groups left alone because the stored value was read at a newer block. */
+  skipped: LedgerGroup[];
+}
 
 @Injectable()
 export class AccountsRepository {
@@ -61,6 +97,56 @@ export class AccountsRepository {
     return this.prisma.smartAccount.update({ where: { id: accountId }, data });
   }
 
+
+  /**
+   * Writes the patch only for the fields whose stored value was read at the same or an older block. The row is locked
+   * for the read-decide-write so two syncs for one account (webhook, receipt, interval, browser) cannot interleave.
+   * `block` undefined (a node that could not tell) writes without recording a block.
+   */
+  async updateLedgerGuarded(accountId: number, patch: LedgerPatch, block: number | undefined, nowMs = Date.now()): Promise<GuardedLedgerResult> {
+    if (block === undefined) {
+      await this.updateLedger(accountId, patch);
+      return { applied: (Object.keys(LEDGER_FIELD_GROUPS) as LedgerGroup[]).filter((g) => LEDGER_FIELD_GROUPS[g].some((f) => patch[f] !== undefined)), skipped: [] };
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ ledgerBlocks: unknown }>>`SELECT "ledgerBlocks" FROM "SmartAccount" WHERE "id" = ${accountId} FOR UPDATE`;
+      if (rows.length === 0) return { applied: [], skipped: [] };
+      const blocks = parseLedgerBlocks(rows[0].ledgerBlocks);
+      const data: Record<string, unknown> = {};
+      const applied: LedgerGroup[] = [];
+      const skipped: LedgerGroup[] = [];
+      for (const group of Object.keys(LEDGER_FIELD_GROUPS) as LedgerGroup[]) {
+        const fields = LEDGER_FIELD_GROUPS[group].filter((field) => patch[field] !== undefined);
+        if (fields.length === 0) continue;
+        const stored = blocks[group];
+        if (stored && block < stored[0] && nowMs - stored[1] < GUARD_TTL_MS) {
+          skipped.push(group);
+          continue;
+        }
+        for (const field of fields) data[field] = patch[field];
+        blocks[group] = [block, nowMs];
+        applied.push(group);
+      }
+      if (applied.length > 0) {
+        await tx.smartAccount.update({
+          where: { id: accountId },
+          data: { ...data, ledgerUpdatedAt: patch.ledgerUpdatedAt ?? new Date(nowMs), ledgerBlocks: blocks as unknown as Prisma.InputJsonValue }
+        });
+      }
+      return { applied, skipped };
+    }, { timeout: 8_000 });
+  }
+
+  /** Highest confirmed block of a user operation mined in this transaction (undefined when we do not know it). */
+  async findConfirmedBlockByTx(chainId: number, txHash: string): Promise<number | undefined> {
+    const op = await this.prisma.userOperation.findFirst({
+      where: { chainId, txHash: { equals: txHash, mode: "insensitive" }, confirmedBlock: { not: null } },
+      orderBy: { confirmedBlock: "desc" },
+      select: { confirmedBlock: true }
+    });
+    return op?.confirmedBlock ?? undefined;
+  }
+
   /** Load a Chain row including its ChainContract child rows. */
   findChainWithContracts(chainId: number) {
     return this.prisma.chain.findUnique({
@@ -102,6 +188,7 @@ export class AccountsRepository {
         aaveDepositedWei: true,
         aaveEarningsWei: true,
         ledgerUpdatedAt: true,
+        ledgerBlocks: true,
       },
     });
   }

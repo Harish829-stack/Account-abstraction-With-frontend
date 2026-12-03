@@ -52,11 +52,12 @@ describe("Smart Sessions agents", () => {
       findChainWithContracts: jest.fn(async () => chain),
       findSmartAccount: jest.fn(async () => ({ id: 1 })),
       upsertAgent: jest.fn(async (input: any, _id: number, raw: any) => {
-        const row = { keyAddress: input.agentAddress, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
+        const row = { keyAddress: input.agentAddress, name: input.name, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
           maxValueWei: input.maxValueWei, target: input.target, selector: "0x00000000", status: "pending", revoked: false,
           validAfter: input.validAfter, validUntil: input.validUntil, rawPermissions: raw, createdAt: new Date(), updatedAt: new Date() };
         rows.set(row.keyAddress, row); return row;
       }),
+      listAgents: jest.fn(async () => [...rows.values()]),
       findAgent: jest.fn(async (_id: number, address: string) => rows.get(address)),
       activateSmartSessionAgent: jest.fn(async (_id: number, address: string) => Object.assign(rows.get(address), { status: "active" })),
       authorizeAgent: jest.fn()
@@ -72,6 +73,35 @@ describe("Smart Sessions agents", () => {
   afterEach(() => {
     if (originalKey === undefined) delete process.env.AGENT_KEY_ENCRYPTION_KEY;
     else process.env.AGENT_KEY_ENCRYPTION_KEY = originalKey;
+  });
+
+
+  describe("agent names", () => {
+    it("stores the owner's chosen name, trimmed and single-spaced", async () => {
+      const agent = await create({ name: "  Rent   payer " });
+      expect(agent.name).toBe("Rent payer");
+    });
+
+    it("defaults to a readable, numbered name per scope", async () => {
+      expect((await create()).name).toBe("ETH Transfer Assistant");
+      expect((await create()).name).toBe("ETH Transfer Assistant 2");
+    });
+
+    it("refuses a duplicate name among active agents, case-insensitively", async () => {
+      await create({ name: "Savings" });
+      await expect(create({ name: "savings" })).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it("lets a revoked agent's name be reused", async () => {
+      const first = await create({ name: "Savings" });
+      Object.assign(rows.get(first.agentAddress), { revoked: true, status: "revoked" });
+      await expect(create({ name: "Savings" })).resolves.toMatchObject({ name: "Savings" });
+    });
+
+    it("rejects names that are too short or too long", async () => {
+      await expect(create({ name: "a" })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(create({ name: "x".repeat(41) })).rejects.toBeInstanceOf(BadRequestException);
+    });
   });
 
   it("creates a pending agent with an on-chain session the owner must enable", async () => {

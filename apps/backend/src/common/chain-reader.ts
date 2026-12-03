@@ -13,6 +13,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Interface, formatUnits, type Result } from "ethers";
 import type { ResourceTag } from "./action-tags";
 import { jsonRpcCall } from "./json-rpc";
+import { aggregate3, decodeUint, encodeEthBalance, multicallAddress, type MulticallCall } from "./multicall";
 
 // ── Minimal ABIs (only what we need per function) ────────────────────────────
 const ERC20_BALANCE_ABI = [
@@ -56,6 +57,13 @@ export interface LedgerPatch {
   aaveDepositedWei?: string;
   aaveEarningsWei?: string;
   ledgerUpdatedAt?: Date;
+}
+
+/** A read together with the block it describes (undefined when the node could not tell). */
+export interface BatchRead {
+  ledger: LedgerPatch;
+  market: MarketDataPatch;
+  block?: number;
 }
 
 export interface MarketDataPatch {
@@ -230,11 +238,174 @@ export async function readFullLedger(
   return { ledger, market };
 }
 
+
+// ── Batched reads (one eth_call for everything a sync needs) ─────────────────
+
+const SENTINEL_ADDRESS = "0x0000000000000000000000000000000000000001";
+
+function buildMarketPatch(
+  round: Result | undefined,
+  decimals: bigint | undefined,
+  apy: bigint | undefined,
+  liquidity: bigint | undefined,
+  now: Date
+): MarketDataPatch {
+  const patch: MarketDataPatch = {};
+  if (round && decimals !== undefined) {
+    const answer = BigInt(round[1]);
+    const updatedAt = Number(round[3]);
+    const roundId = BigInt(round[0]);
+    const answeredInRound = BigInt(round[4]);
+    const fresh = updatedAt > 0 && Math.floor(now.getTime() / 1000) - updatedAt <= MAX_PRICE_AGE_SECONDS && answeredInRound >= roundId;
+    if (answer > 0n && fresh) {
+      patch.ethPriceUsd = (Number(answer) / Number(10n ** decimals)).toFixed(6);
+      patch.usdcPriceUsd = "1.000000";
+      patch.priceUpdatedAt = now;
+    }
+  }
+  if (apy !== undefined && liquidity !== undefined) {
+    patch.aaveApyBps = Number(apy);
+    patch.aaveLiquidity = formatUnits(liquidity, 6);
+    patch.aaveUpdatedAt = now;
+  }
+  return patch;
+}
+
+function tryDecode(iface: Interface, fn: string, data: string | undefined, ok: boolean | undefined): Result | undefined {
+  if (!ok || !data || data === "0x") return undefined;
+  try { return iface.decodeFunctionResult(fn, data); } catch { return undefined; }
+}
+
+/**
+ * Reads every requested resource in ONE `eth_call` (Multicall3) and returns the block the answers belong to.
+ * Returns `undefined` when Multicall3 is not usable on this chain; the caller then falls back to single reads.
+ * A resource whose contract is not configured, or whose individual read fails, is simply left out of the patch.
+ */
+export async function readLedgerBatch(
+  rpcUrl: string,
+  saAddress: string,
+  sessionKeyValidatorAddress: string,
+  contracts: ChainContracts,
+  wants: ReadonlySet<ResourceTag>
+): Promise<BatchRead | undefined> {
+  const { usdcToken, paymaster, aavePool, priceFeed } = contracts;
+  const calls: MulticallCall[] = [];
+  const at: Record<string, number> = {};
+  const add = (name: string, target: string, callData: string) => { at[name] = calls.length; calls.push({ target, callData }); };
+
+  if (wants.has("ETH_BALANCE")) add("eth", multicallAddress(), encodeEthBalance(saAddress));
+  if (wants.has("USDC_BALANCE") && usdcToken) add("usdc", usdcToken, ERC20.encodeFunctionData("balanceOf", [saAddress]));
+  if (wants.has("APPROVAL") && usdcToken && paymaster) add("allowance", usdcToken, ERC20.encodeFunctionData("allowance", [saAddress, paymaster]));
+  if (wants.has("AAVE_POSITION") && aavePool) {
+    add("earned", aavePool, POOL.encodeFunctionData("earned", [saAddress]));
+    add("position", aavePool, POOL.encodeFunctionData("positions", [saAddress]));
+  }
+  if (wants.has("DEPLOYMENT") || wants.has("SESSION_KEY")) {
+    add("validators", saAddress, SA_VALIDATORS.encodeFunctionData("getValidatorsPaginated", [SENTINEL_ADDRESS, 10n]));
+  }
+  if (wants.has("MARKET_PRICES")) {
+    if (priceFeed) {
+      add("round", priceFeed, AGGREGATOR.encodeFunctionData("latestRoundData"));
+      add("decimals", priceFeed, AGGREGATOR.encodeFunctionData("decimals"));
+    }
+    if (aavePool && usdcToken) {
+      add("apy", aavePool, POOL.encodeFunctionData("apy"));
+      add("liquidity", usdcToken, ERC20.encodeFunctionData("balanceOf", [aavePool]));
+    }
+  }
+  if (calls.length === 0) return { ledger: {}, market: {} };
+
+  const batch = await aggregate3(rpcUrl, calls, READ_TIMEOUT_MS);
+  if (!batch) return undefined;
+  const now = new Date();
+  const result = (name: string) => (at[name] === undefined ? undefined : batch.results[at[name]]);
+  const ledger: LedgerPatch = {};
+
+  const eth = decodeUint(result("eth"));
+  if (eth !== undefined) ledger.ethBalanceWei = eth.toString();
+  const usdc = decodeUint(result("usdc"));
+  if (usdc !== undefined) ledger.usdcBalanceWei = usdc.toString();
+  const allowance = decodeUint(result("allowance"));
+  if (allowance !== undefined) ledger.paymasterAllowanceWei = allowance.toString();
+
+  const earned = decodeUint(result("earned"));
+  const position = tryDecode(POOL, "positions", result("position")?.returnData, result("position")?.success);
+  if (earned !== undefined && position) {
+    ledger.aaveDepositedWei = BigInt(position[0]).toString();
+    ledger.aaveEarningsWei = earned.toString();
+  }
+
+  if (at["validators"] !== undefined) {
+    const validators = tryDecode(SA_VALIDATORS, "getValidatorsPaginated", result("validators")?.returnData, result("validators")?.success);
+    if (validators) {
+      // The account answered, so it is deployed; the module is installed when the validator list contains it.
+      ledger.isDeployed = true;
+      ledger.hasSessionKeyModule = (validators[0] as string[]).map((v) => v.toLowerCase()).includes(sessionKeyValidatorAddress.toLowerCase());
+    } else {
+      if (wants.has("SESSION_KEY")) ledger.hasSessionKeyModule = false;
+      if (wants.has("DEPLOYMENT")) {
+        // No answer from the account: either it is not deployed yet or it does not expose the list. One more read decides.
+        try { ledger.isDeployed = await readIsDeployed(rpcUrl, saAddress); } catch { /* leave the stored value */ }
+      }
+    }
+  }
+
+  let market: MarketDataPatch = {};
+  if (wants.has("MARKET_PRICES")) {
+    const round = tryDecode(AGGREGATOR, "latestRoundData", result("round")?.returnData, result("round")?.success);
+    market = buildMarketPatch(
+      round, decodeUint(result("decimals")), decodeUint(result("apy")), decodeUint(result("liquidity")), now
+    );
+  }
+
+  if (Object.keys(ledger).length > 0) ledger.ledgerUpdatedAt = now;
+  return { ledger, market, block: batch.block };
+}
+
+async function readBlockNumber(rpcUrl: string): Promise<number | undefined> {
+  try {
+    const hex = await jsonRpcCall<string>(rpcUrl, "eth_blockNumber", [], READ_TIMEOUT_MS);
+    if (!hex) return undefined;
+    const value = BigInt(hex);
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ── Injectable service wrapper (for NestJS DI) ────────────────────────────────
 
 @Injectable()
 export class ChainReaderService {
   private readonly logger = new Logger(ChainReaderService.name);
+
+  /**
+   * Everything a sync needs for the given resources, from ONE multicall when the chain has Multicall3 (11 separate
+   * RPC reads for a full sync before). Falls back to single reads, taking the block number first so the stamp is never
+   * newer than the data it describes.
+   */
+  async readResources(
+    rpcUrl: string,
+    saAddress: string,
+    sessionKeyValidatorAddress: string,
+    contracts: ChainContracts,
+    resources: ReadonlySet<ResourceTag>
+  ): Promise<BatchRead> {
+    try {
+      const batch = await readLedgerBatch(rpcUrl, saAddress, sessionKeyValidatorAddress, contracts, resources);
+      if (batch) return batch;
+    } catch (err) {
+      this.logger.warn(`[ChainReader] batched read failed, using single reads: ${(err as Error).message}`);
+    }
+    const block = await readBlockNumber(rpcUrl);
+    const parts = await Promise.all([...resources].map((tag) => this.resolve(tag, rpcUrl, saAddress, sessionKeyValidatorAddress, contracts)));
+    const merged: BatchRead = { ledger: {}, market: {}, block };
+    for (const part of parts) {
+      Object.assign(merged.ledger, part.ledger);
+      Object.assign(merged.market, part.market);
+    }
+    return merged;
+  }
 
   async resolve(
     actionTag: LedgerSyncTag,

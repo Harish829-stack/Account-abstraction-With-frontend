@@ -89,9 +89,14 @@ model SmartAccount {
   aaveDepositedWei       String    @default("0")
   aaveEarningsWei        String    @default("0")
   ledgerUpdatedAt        DateTime?
+  /// Per-field freshness of the cached ledger: { eth: [block, writtenAtMs], usdc: [...], ... }. A read from an older
+  /// block never overwrites a newer one (a lagging RPC node, or two syncs racing).
+  ledgerBlocks           Json?
 
   // Set once this address has been registered with the provider's address-activity webhook.
+  /// Deprecated: superseded by AccountWebhookSubscription (one row per account and webhook kind). Kept so old rows stay readable.
   webhookSyncedAt        DateTime?
+  webhookSubscriptions   AccountWebhookSubscription[]
 
   @@unique([chainId, address])
   @@index([chainId, webhookSyncedAt])
@@ -273,6 +278,64 @@ model WebhookEvent {
   @@unique([provider, externalId])
   @@index([status, nextAttemptAt])
   @@index([receivedAt])
+}
+
+/// One row per provider webhook this backend created (or is creating). Three kinds exist per chain:
+///   ADDRESS_ACTIVITY  transfers (ETH, ERC-20/721/1155) to or from a smart account
+///   ENTRYPOINT_LOGS   every EntryPoint log whose sender topic is a smart account (UserOperationEvent, revert reasons, AccountDeployed)
+///   ACCOUNT_LOGS      every log emitted by a smart account itself (module install/uninstall, session changes, ...)
+/// `status` is "creating" from the moment the row is reserved until the provider returned the webhook id and signing key.
+/// The signing key is stored encrypted (AES-256-GCM) because it authenticates deliveries.
+model ProviderWebhook {
+  id                Int       @id @default(autoincrement())
+  provider          String    @default("alchemy")
+  chainId           Int
+  kind              String
+  shard             Int       @default(0)
+  /// Deterministic name at the provider; also how an orphan left by a crash is found again.
+  name              String    @unique
+  providerWebhookId String?   @unique
+  url               String
+  /// GraphQL variable that holds this webhook's addresses or topics (ENTRYPOINT_LOGS and ACCOUNT_LOGS only).
+  variableName      String?
+  encSigningKey     String?
+  addressCount      Int       @default(0)
+  status            String    @default("creating") // creating | active
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  subscriptions     AccountWebhookSubscription[]
+
+  @@index([chainId, kind, status])
+}
+
+/// Which webhook delivers which smart account for which kind. A missing row means "not subscribed yet", so every new
+/// account (and every account whose webhook was replaced) is picked up by the next reconcile pass without extra bookkeeping.
+model AccountWebhookSubscription {
+  id             Int             @id @default(autoincrement())
+  smartAccountId Int
+  chainId        Int
+  kind           String
+  webhookRowId   Int
+  createdAt      DateTime        @default(now())
+  smartAccount   SmartAccount    @relation(fields: [smartAccountId], references: [id], onDelete: Cascade)
+  webhook        ProviderWebhook @relation(fields: [webhookRowId], references: [id], onDelete: Cascade)
+
+  @@unique([smartAccountId, kind])
+  @@index([webhookRowId])
+  @@index([chainId, kind])
+}
+
+/// Cross-instance mutex for webhook management (creating a provider webhook is not idempotent).
+model WebhookLock {
+  key       String   @id
+  holder    String
+  expiresAt DateTime
+}
+
+/// Liveness beat of this backend's webhook receiver. A long gap at startup means deliveries may have been lost.
+model ServiceHeartbeat {
+  name   String   @id
+  beatAt DateTime
 }
 
 /// One row per sponsorship the ERC-7677 paymaster proxy approved (pm_getPaymasterData). It is both the audit log and

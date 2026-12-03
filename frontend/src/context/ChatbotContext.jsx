@@ -19,6 +19,7 @@ export const ChatbotProvider = ({ children }) => {
     const [messagesByAgent, setMessagesByAgent] = useState({});
     const [isChatLoading, setIsChatLoading] = useState(false);
     const skipNextMessageWriteRef = useRef(false);
+    const hydratedRef = useRef(new Set());
 
     const activeAgent = useMemo(() => (
         agents.find((agent) => normalizeAddress(agent.agentAddress) === normalizeAddress(activeAgentAddress)) || null
@@ -99,6 +100,35 @@ export const ChatbotProvider = ({ children }) => {
             window.removeEventListener("aa-session-key-agent-revoked", handleAgentRevoked);
         };
     }, [smartAccountAddress, chainId, agents]);
+
+    // Restore the conversation from the server when this browser has none (cleared storage, new device).
+    // The server keeps it for 1h of inactivity; answers it marks `outdated` are shown as such.
+    const activeKey = normalizeAddress(activeAgentAddress);
+    const hasLocalMessages = Boolean(activeKey && (messagesByAgent[activeKey] || []).length);
+    useEffect(() => {
+        if (!smartAccountAddress || !messageNamespace || !/^0x[0-9a-f]{40}$/.test(activeKey) || hasLocalMessages) return undefined;
+        const hydrateKey = `${messageNamespace}:${activeKey}`;
+        if (hydratedRef.current.has(hydrateKey)) return undefined;
+        hydratedRef.current.add(hydrateKey);
+        let cancelled = false;
+        const activeChainId = chainId ? chainId.toString() : String(getDefaultChainId());
+        axios.get(`${CHATBOT_API_URL}/api/chat/history/${smartAccountAddress}?chainId=${activeChainId}&agentAddress=${activeKey}`)
+            .then((res) => {
+                const turns = Array.isArray(res.data?.turns) ? res.data.turns : [];
+                if (cancelled || turns.length === 0) return;
+                const restored = turns.map((turn) => ({
+                    role: turn.role === "user" ? "user" : "agent",
+                    content: String(turn.text || ""),
+                    ...(turn.outdated ? { outdated: true } : {})
+                }));
+                // Never overwrite anything the user has typed while the request was in flight.
+                setMessagesByAgent((prev) => (
+                    (prev[activeKey] || []).length ? prev : { ...prev, [activeKey]: restored }
+                ));
+            })
+            .catch(() => { hydratedRef.current.delete(hydrateKey); });
+        return () => { cancelled = true; hydratedRef.current.delete(hydrateKey); };
+    }, [smartAccountAddress, chainId, messageNamespace, activeKey, hasLocalMessages]);
 
     const setAgentMessages = (agentAddress, updater) => {
         const key = normalizeAddress(agentAddress);

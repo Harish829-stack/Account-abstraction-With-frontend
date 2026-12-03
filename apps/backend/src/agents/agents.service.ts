@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import type { Prisma, SessionKey, SmartAccount } from "@prisma/client";
 import { AgentsRepository } from "./agents.repository";
 import { AgentKeysService } from "./agent-keys.service";
@@ -26,6 +26,31 @@ export class AgentsService {
   constructor(private readonly agentsRepository: AgentsRepository, private readonly keys: AgentKeysService) {}
 
   /**
+   * Agent names are what the owner sees in the picker, so they must be readable and unique among the account's
+   * active agents (case-insensitive). No name given: "<Scope> Assistant", numbered when that is taken.
+   */
+  private async resolveAgentName(smartAccountId: number, requested: string | undefined, scope: string): Promise<string> {
+    // eslint-disable-next-line no-control-regex
+    const clean = (requested ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    if (clean && (clean.length < 2 || clean.length > 40)) throw new BadRequestException("Assistant name must be 2-40 characters");
+    const existing = await this.agentsRepository.listAgents(smartAccountId);
+    const taken = new Set(existing
+      .filter((a) => !a.revoked && a.status !== "revoked" && a.status !== "expired" && a.name)
+      .map((a) => a.name!.toLowerCase()));
+    if (clean) {
+      if (taken.has(clean.toLowerCase())) throw new ConflictException(`You already have an assistant named "${clean}". Choose a different name.`);
+      return clean;
+    }
+    const label = { native: "ETH Transfer", erc20: "USDC", uniswap: "Uniswap" }[scope] ?? "Custom";
+    const base = `${label} Assistant`;
+    for (let n = 1; n < 100; n++) {
+      const candidate = n === 1 ? base : `${base} ${n}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+    throw new ConflictException("Too many assistants with this scope. Remove one first.");
+  }
+
+  /**
    * New agents are Smart Sessions agents: the backend generates the key, compiles the scope into an
    * on-chain session (allowlist + limits) and returns the call the owner must execute to enable it.
    */
@@ -38,6 +63,7 @@ export class AgentsService {
     const now = Math.floor(Date.now() / 1000);
     if (!input.validUntil || input.validUntil <= now) throw new BadRequestException("validUntil must be in the future");
     const account = await this.requireOrCreateAccount(input.smartAccountAddress, input.chainId, input.ownerEoa);
+    const name = await this.resolveAgentName(account.id, input.name, input.scope);
     const generated = await this.keys.createKey(input.smartAccountAddress, input.chainId);
     const contracts = Object.fromEntries(chain.contracts.map((c) => [c.key, c.address]));
     // Uniswap: the session's allowed call shape depends on the router (project mock vs Uniswap V3 SwapRouter02).
@@ -79,6 +105,7 @@ export class AgentsService {
     };
     const agent = await this.agentsRepository.upsertAgent({
       ...input,
+      name,
       agentAddress: generated.agentAddress,
       privateKey: generated.encryptedKey,
       target: ss.ADDRESSES.SMART_SESSIONS,
