@@ -192,7 +192,13 @@ export class SyncService {
       }
     }
     if (Object.keys(read.market).length > 0) {
+      const before = this.bus ? await this.repo.getChainMarketData?.(chainId).catch(() => null) : null;
       await this.repo.upsertChainMarketData(chainId, read.market);
+      const changed = (["ethPriceUsd", "usdcPriceUsd", "aaveApyBps", "aaveLiquidity"] as const)
+        .filter((field) => read.market[field] !== undefined && String(read.market[field]) !== String((before as Record<string, unknown> | null)?.[field]));
+      if (this.bus && changed.length > 0) {
+        void this.bus.publish({ type: "market.changed", chainId, account: "market", changed, source: "sync" }).catch(() => undefined);
+      }
     }
   }
 }

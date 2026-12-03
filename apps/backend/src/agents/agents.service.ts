@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { EventBus } from "../events/event-bus";
 import type { Prisma, SessionKey, SmartAccount } from "@prisma/client";
 import { AgentsRepository } from "./agents.repository";
 import { AgentKeysService } from "./agent-keys.service";
@@ -23,7 +24,16 @@ import type {
 
 @Injectable()
 export class AgentsService {
-  constructor(private readonly agentsRepository: AgentsRepository, private readonly keys: AgentKeysService) {}
+  constructor(
+    private readonly agentsRepository: AgentsRepository,
+    private readonly keys: AgentKeysService,
+    @Optional() @Inject(EventBus) private readonly bus?: EventBus
+  ) {}
+
+  /** Tell the owner's open wallets that this account's agents changed, so they re-read instead of polling. */
+  private announce(account: SmartAccount, scopes: string[] = ["agents"]): void {
+    void this.bus?.publish({ type: "account.updated", chainId: account.chainId, account: account.address, owner: account.ownerEoa, scopes, source: "agents" }).catch(() => undefined);
+  }
 
   /**
    * Agent names are what the owner sees in the picker, so they must be readable and unique among the account's
@@ -114,6 +124,7 @@ export class AgentsService {
       validAfter: compiled.summary.validAfter,
       validUntil: compiled.summary.validUntil
     }, account.id, record as unknown as Prisma.InputJsonValue);
+    this.announce(account);
     return this.serialize(agent);
   }
 
@@ -131,18 +142,21 @@ export class AgentsService {
     if (existing.revoked || !existing.privateKey) throw new BadRequestException("Revoked agents cannot be re-authorized; create a new one");
     requireEnabled(await isPermissionEnabled(chain.rpcUrl, record.permissionId, input.smartAccountAddress));
     const agent = await this.agentsRepository.activateSmartSessionAgent(account.id, input.agentAddress, input.txHashInstall);
+    this.announce(account);
     return this.serialize(agent);
   }
 
   async revokeAgent(input: RevokeAgentInput): Promise<AgentResponse> {
     const account = await this.requireAccount(input.smartAccountAddress, input.chainId);
     const agent = await this.agentsRepository.revokeAgent(input, account.id);
+    this.announce(account);
     return this.serialize(agent);
   }
 
   async revokeAllAgents(smartAccountAddress: string, chainId: number, txHashRevoke?: string): Promise<AgentResponse[]> {
     const account = await this.requireAccount(smartAccountAddress, chainId);
     await this.agentsRepository.revokeAllAgents(account.id, txHashRevoke);
+    this.announce(account);
     const agents = await this.agentsRepository.listAgents(account.id);
     return agents.map((agent) => this.serialize(agent));
   }
@@ -157,6 +171,7 @@ export class AgentsService {
     const account = await this.requireAccount(input.smartAccountAddress, input.chainId);
     // moduleInstalled / activeAgentAddresses come from the retired SessionKeyValidator view and are ignored.
     const agents = await this.agentsRepository.reconcileAgentsWithChain(account.id);
+    this.announce(account);
     return agents.map((agent) => this.serialize(agent));
   }
 

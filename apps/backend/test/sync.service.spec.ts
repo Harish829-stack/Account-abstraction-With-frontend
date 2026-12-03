@@ -5,7 +5,7 @@ const ADDRESS = "0x00000000000000000000000000000000000000a1";
 const CHAIN = { chainId: 11155111, isActive: true, rpcUrl: "http://rpc", contracts: [{ key: "usdcToken", address: "0x00000000000000000000000000000000000000c1" }] };
 
 interface Read { resources: ResourceTag[]; at: number }
-interface ReadResult { ledger: { ethBalanceWei?: string }; market: { aaveApyBps?: number }; block?: number }
+interface ReadResult { ledger: { ethBalanceWei?: string }; market: { aaveApyBps?: number; ethPriceUsd?: string }; block?: number }
 
 function setup(opts: { cooldown?: string; blocks?: number[]; confirmedBlock?: number; account?: unknown; chain?: unknown } = {}) {
   process.env.ACCOUNT_SYNC_COOLDOWN_MS = opts.cooldown ?? "60";
@@ -159,6 +159,23 @@ describe("SyncService: pushes only real changes", () => {
       .mockResolvedValueOnce({ applied: ["eth"], skipped: [], changed: [] }) } as never, reader as never, { publish } as never);
     await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
     expect(publish).toHaveBeenCalledWith(expect.objectContaining({ type: "balance.changed", chainId: CHAIN.chainId, account: ADDRESS, owner: "0x00000000000000000000000000000000000000aa", changed: ["ethBalanceWei"] }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SyncService: market data push", () => {
+  it("publishes market.changed only when a price or rate actually changed", async () => {
+    const publish = jest.fn(async () => undefined);
+    const { repo, reader } = setup();
+    reader.readResources.mockResolvedValue({ ledger: {}, market: { ethPriceUsd: "3000", aaveApyBps: 500 }, block: 5 });
+    const previous = jest.fn()
+      .mockResolvedValueOnce({ ethPriceUsd: "2900", aaveApyBps: 500 })
+      .mockResolvedValueOnce({ ethPriceUsd: "3000", aaveApyBps: 500 });
+    const service = new SyncService({ ...repo, getChainMarketData: previous } as never, reader as never, { publish } as never);
+    await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ type: "market.changed", chainId: CHAIN.chainId, changed: ["ethPriceUsd"] }));
     await new Promise((resolve) => setTimeout(resolve, 80));
     await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
     expect(publish).toHaveBeenCalledTimes(1);

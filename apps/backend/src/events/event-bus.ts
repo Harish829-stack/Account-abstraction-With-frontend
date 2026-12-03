@@ -10,7 +10,9 @@ export type AaEventType =
   /** The cached ledger (ETH/USDC balance, allowance, Aave, deployed, session module) changed. Clients re-read the DB. */
   | "balance.changed"
   /** Modules, sessions, agents or other account state changed. Clients re-read the DB. */
-  | "account.updated";
+  | "account.updated"
+  /** Chain-wide market data (prices, Aave rate/liquidity) changed. Sent to every signed-in wallet on that chain. */
+  | "market.changed";
 
 /**
  * What travels on the bus. Kept small and free of secrets: other services (dashboard, chatbot, financial agent)
@@ -29,6 +31,8 @@ export interface AaEvent {
   reason?: string;
   /** For balance.changed: the ledger fields that changed (e.g. ["ethBalanceWei"]). Values are read from the API, not carried here. */
   changed?: string[];
+  /** For account.updated: what changed ("agents", "decisions"). Clients re-read the matching API. */
+  scopes?: string[];
   source: string;
   at: string;
 }

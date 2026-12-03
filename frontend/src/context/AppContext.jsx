@@ -858,33 +858,75 @@ export const AppProvider = ({ children }) => {
     }
   }, [provider, eoaAddress, smartAccountAddress, paymasterAddress]);
 
-  // Live updates: the backend pushes a small event whenever it changed something (balance, allowance, session or
-  // module state, UserOperation status). We answer each burst with one database read. No chain reads, no polling.
+  // Live updates: the backend pushes a small event whenever it changed something, and each event kind maps to the
+  // database read that refreshes it. Events arriving close together are merged into one pass. No chain reads, no
+  // polling; the tracked-address events come from webhooks and the backend scheduler.
+  //   balance.changed   -> account overview (ETH/USDC, allowance, Aave position, deployed), portfolio
+  //   market.changed    -> prices and Aave pool/market data
+  //   account.updated   -> agents / decisions (assistant list, usage, pause state)
+  //   userop.*          -> history and balances
+  //   stream.open       -> everything once (covers anything missed while disconnected)
   const pushRefreshTimerRef = useRef(null);
+  const pushPendingRef = useRef(new Set());
+  const pushActionsRef = useRef({});
+  pushActionsRef.current = { refreshAaveData, refreshMarketPrices, refreshInstalledModules, loadSmartAccountDetails, fetchRecentOps, markSharedDataStale };
+  const [agentsVersion, setAgentsVersion] = useState(0);
   useEffect(() => {
     if (!smartAccountAddress || !chainId) return undefined;
     const url = getEventStreamUrl();
     if (!url) return undefined;
-    const schedule = (event) => {
-      const mine = !event?.data?.account || String(event.data.account).toLowerCase() === smartAccountAddress.toLowerCase();
-      if (!mine) return;
-      if (pushRefreshTimerRef.current) return; // coalesce a burst into a single read
-      pushRefreshTimerRef.current = window.setTimeout(() => {
-        pushRefreshTimerRef.current = null;
-        markSharedDataStale();
-        void refreshLightDataRef.current?.({ force: true });
-        if (event.type?.startsWith('userop.')) void fetchRecentOps(smartAccountAddress);
-      }, 800);
+    const pending = pushPendingRef.current;
+    const flush = async () => {
+      pushRefreshTimerRef.current = null;
+      const needs = new Set(pending);
+      pending.clear();
+      const actions = pushActionsRef.current;
+      const jobs = [];
+      if (needs.has('account') || needs.has('all')) {
+        actions.markSharedDataStale(['portfolio', 'aave', 'paymasterAllowance']);
+        jobs.push(refreshLightDataRef.current?.({ force: true }));
+      }
+      if (needs.has('modules') || needs.has('all')) {
+        jobs.push(actions.loadSmartAccountDetails(smartAccountAddress, { includeContractDetails: true }));
+      }
+      if (needs.has('market') || needs.has('all')) {
+        actions.markSharedDataStale(['prices', 'aave']);
+        jobs.push(actions.refreshMarketPrices({ force: true }), actions.refreshAaveData({ force: true }));
+      }
+      if (needs.has('history') || needs.has('all')) jobs.push(actions.fetchRecentOps(smartAccountAddress));
+      if (needs.has('agents') || needs.has('all')) {
+        setAgentsVersion((value) => value + 1);
+        // The assistant list lives in the account's session module; re-read it only when assistants changed.
+        jobs.push(actions.refreshInstalledModules(smartAccountAddress, providerRef.current, null, { force: true }));
+      }
+      await Promise.allSettled(jobs);
+      setRefreshTrigger((value) => value + 1);
+    };
+    const onEvent = (event) => {
+      const data = event?.data || {};
+      if (data.account && data.account !== 'market' && String(data.account).toLowerCase() !== smartAccountAddress.toLowerCase()) return;
+      const type = event?.type || '';
+      if (type === 'stream.open') pending.add('all');
+      else if (type === 'balance.changed') {
+        pending.add('account');
+        if ((data.changed || []).some((field) => field === 'hasSessionKeyModule' || field === 'isDeployed')) pending.add('modules');
+      } else if (type === 'market.changed') pending.add('market');
+      else if (type === 'account.updated') {
+        for (const scope of data.scopes || ['agents']) pending.add(scope === 'decisions' ? 'agents' : scope);
+      } else if (type.startsWith('userop.')) { pending.add('history'); pending.add('account'); }
+      else return;
+      if (!pushRefreshTimerRef.current) pushRefreshTimerRef.current = window.setTimeout(() => void flush(), 800);
     };
     const close = connectEventStream({
       url,
       fetchImpl: (target, init) => authenticatedFetch(target, init),
-      onEvent: schedule,
+      onEvent,
     });
     return () => {
       close();
       if (pushRefreshTimerRef.current) window.clearTimeout(pushRefreshTimerRef.current);
       pushRefreshTimerRef.current = null;
+      pending.clear();
     };
   }, [chainId, smartAccountAddress]);
 
@@ -1253,7 +1295,7 @@ export const AppProvider = ({ children }) => {
     paymasterAddress, setPaymasterAddress,
     pmETHBalance, pmUSDCBalance, pmDeposit, pmStake, pmUnstakeDelay, pmTokenSymbol, pmTokenDecimals,
     connectWallet, disconnect, isConnecting, switchNetwork,
-    loadEOABalances, loadSmartAccountDetails, loadPaymasterDetails, refreshLightData, refreshAllData, refreshTrigger,
+    loadEOABalances, loadSmartAccountDetails, loadPaymasterDetails, refreshLightData, refreshAllData, refreshTrigger, agentsVersion,
     sharedDataCache, refreshFinancialPortfolio, refreshMarketPrices, refreshAaveData, refreshPaymasterAllowance, markSharedDataStale,
     // Module installation status (blockchain-sourced, device-agnostic)
     installedModules, loadingModules, refreshInstalledModules,

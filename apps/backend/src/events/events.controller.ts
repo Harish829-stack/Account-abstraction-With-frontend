@@ -19,7 +19,9 @@ export class EventsController {
     const { sub, chainId } = req.auth;
     return new Observable<MessageEvent>((subscriber) => {
       const unsubscribe = this.bus.subscribe((event) => {
-        if (event.owner !== sub || event.chainId !== chainId) return;
+        if (event.chainId !== chainId) return;
+        // Market data is not private to anyone; everything else goes only to the account's owner.
+        if (event.type !== "market.changed" && event.owner !== sub) return;
         subscriber.next({ id: event.id, type: event.type, data: event });
       });
       const heartbeat = setInterval(() => subscriber.next({ type: "ping", data: { at: new Date().toISOString() } }), HEARTBEAT_MS);

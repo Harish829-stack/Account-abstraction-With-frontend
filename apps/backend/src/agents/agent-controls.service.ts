@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { ForbiddenException, Inject, Injectable, Logger, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { EventBus } from "../events/event-bus";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -43,7 +44,7 @@ export class AgentsPausedException extends ForbiddenException {
 export class AgentControlsService {
   private readonly logger = new Logger(AgentControlsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() @Inject(EventBus) private readonly bus?: EventBus) {}
 
   /** Throws if signing is stopped by env (hard stop), the platform switch or the account switch. */
   async assertActive(chainId: number, account: string): Promise<void> {
@@ -75,11 +76,21 @@ export class AgentControlsService {
     return { platform: view(PLATFORM_KEY), account: view(accountKey(chainId, account)) };
   }
 
+  /** An agent decision (signed, denied, paused) changes what the owner sees: usage, activity, pause state. */
+  private async announce(chainId: number, smartAccount: string): Promise<void> {
+    if (!this.bus) return;
+    try {
+      const account = await this.prisma.smartAccount.findFirst({ where: { chainId, address: { equals: smartAccount, mode: "insensitive" } }, select: { ownerEoa: true } });
+      if (account) await this.bus.publish({ type: "account.updated", chainId, account: smartAccount, owner: account.ownerEoa, scopes: ["agents", "decisions"], source: "agents" });
+    } catch { /* push is best effort */ }
+  }
+
   /** Best effort: the log must never block or fail a signature. */
   async record(entry: DecisionEntry): Promise<void> {
     try {
       await this.prisma.agentDecision.create({ data: { ...entry, smartAccount: entry.smartAccount.toLowerCase(),
         agentAddress: entry.agentAddress?.toLowerCase() ?? null } });
+      void this.announce(entry.chainId, entry.smartAccount);
     } catch (error) {
       this.logger.warn(`decision log write failed: ${error instanceof Error ? error.message : error}`);
     }

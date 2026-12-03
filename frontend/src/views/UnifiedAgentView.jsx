@@ -629,7 +629,7 @@ export default function UnifiedAgentView() {
     } = useChatbotContext();
     const { 
         smartAccountAddress, provider, signer, eoaAddress, env, chainId, 
-        refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger
+        refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger, agentsVersion
     } = useAppContext();
 
     // One chat per assistant. The financial assistant is part of it: the server answers questions with portfolio and
@@ -988,7 +988,7 @@ export default function UnifiedAgentView() {
             .then((status) => { if (!cancelled) setAgentsPaused(Boolean(status?.account?.paused || status?.platform?.paused)); })
             .catch(() => {});
         return () => { cancelled = true; };
-    }, [smartAccountAddress, chainId]);
+    }, [smartAccountAddress, chainId, agentsVersion]);
     const handleTogglePause = async () => {
         if (!smartAccountAddress || !chainId) return;
         setIsTogglingPause(true);
