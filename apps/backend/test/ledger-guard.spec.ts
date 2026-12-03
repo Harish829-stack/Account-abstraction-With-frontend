@@ -1,6 +1,7 @@
 import { AccountsRepository, parseLedgerBlocks } from "../src/accounts/accounts.repository";
 
 type Row = { ledgerBlocks: unknown };
+const STORED = { ethBalanceWei: "0", usdcBalanceWei: "0", paymasterAllowanceWei: "0", isDeployed: false, hasSessionKeyModule: false, aaveDepositedWei: "0", aaveEarningsWei: "0" };
 
 function fake(row: Row | null) {
   const update = jest.fn(async (args: { data: Record<string, unknown> }) => {
@@ -9,11 +10,11 @@ function fake(row: Row | null) {
   });
   const tx = {
     $queryRaw: jest.fn(async () => (row ? [row] : [])),
-    smartAccount: { update }
+    smartAccount: { update, findUnique: jest.fn(async () => (row ? STORED : null)) }
   };
   const prisma = {
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
-    smartAccount: { update: jest.fn(async () => undefined) }
+    smartAccount: { update: jest.fn(async () => undefined), findUnique: jest.fn(async () => STORED) }
   };
   return { repo: new AccountsRepository(prisma as never), update, prisma, tx };
 }
@@ -25,7 +26,7 @@ describe("block-guarded ledger writes", () => {
     const row: Row = { ledgerBlocks: null };
     const { repo, update } = fake(row);
     const result = await repo.updateLedgerGuarded(1, { ethBalanceWei: "5", usdcBalanceWei: "9" }, 100, NOW);
-    expect(result).toEqual({ applied: ["eth", "usdc"], skipped: [] });
+    expect(result).toEqual({ applied: ["eth", "usdc"], skipped: [], changed: ["ethBalanceWei", "usdcBalanceWei"] });
     const data = update.mock.calls[0][0].data;
     expect(data).toMatchObject({ ethBalanceWei: "5", usdcBalanceWei: "9" });
     expect(parseLedgerBlocks(data.ledgerBlocks)).toEqual({ eth: [100, NOW], usdc: [100, NOW] });
@@ -35,7 +36,7 @@ describe("block-guarded ledger writes", () => {
     const row: Row = { ledgerBlocks: { eth: [100, NOW - 1_000] } };
     const { repo, update } = fake(row);
     const result = await repo.updateLedgerGuarded(1, { ethBalanceWei: "OLD" }, 99, NOW);
-    expect(result).toEqual({ applied: [], skipped: ["eth"] });
+    expect(result).toEqual({ applied: [], skipped: ["eth"], changed: [] });
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -44,7 +45,7 @@ describe("block-guarded ledger writes", () => {
     const row: Row = { ledgerBlocks: { eth: [100, NOW - 1_000], usdc: [90, NOW - 1_000] } };
     const { repo, update } = fake(row);
     const result = await repo.updateLedgerGuarded(1, { ethBalanceWei: "OLD", usdcBalanceWei: "NEW" }, 95, NOW);
-    expect(result).toEqual({ applied: ["usdc"], skipped: ["eth"] });
+    expect(result).toEqual({ applied: ["usdc"], skipped: ["eth"], changed: ["usdcBalanceWei"] });
     const data = update.mock.calls[0][0].data;
     expect(data.usdcBalanceWei).toBe("NEW");
     expect("ethBalanceWei" in data).toBe(false);
@@ -73,12 +74,21 @@ describe("block-guarded ledger writes", () => {
 
   it("does nothing for an account that no longer exists", async () => {
     const { repo, update } = fake(null);
-    expect(await repo.updateLedgerGuarded(1, { ethBalanceWei: "5" }, 10, NOW)).toEqual({ applied: [], skipped: [] });
+    expect(await repo.updateLedgerGuarded(1, { ethBalanceWei: "5" }, 10, NOW)).toEqual({ applied: [], skipped: [], changed: [] });
     expect(update).not.toHaveBeenCalled();
   });
 
   it("ignores a damaged ledgerBlocks value instead of failing the sync", () => {
     expect(parseLedgerBlocks("junk")).toEqual({});
     expect(parseLedgerBlocks({ eth: ["x", 1], usdc: [1.5, 2] })).toEqual({});
+  });
+});
+
+describe("changed-field detection", () => {
+  it("reports only values that differ, so an unchanged re-read is not news", async () => {
+    const row: Row = { ledgerBlocks: null };
+    const { repo } = fake(row);
+    const result = await repo.updateLedgerGuarded(1, { ethBalanceWei: "0", usdcBalanceWei: "7" }, 100, NOW);
+    expect(result.changed).toEqual(["usdcBalanceWei"]);
   });
 });

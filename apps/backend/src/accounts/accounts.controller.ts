@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req } from "@nestjs/common";
 import type { AuthRequest } from "../auth/auth.guard";
 import {
   parseAddress,
@@ -53,6 +53,30 @@ export class AccountsController {
       parseChainId(chainId),
       limit ? parsePositiveInteger(limit, "limit") : undefined
     );
+  }
+
+  /**
+   * GET /accounts/:address/overview?chainId=...
+   * Everything the wallet UI shows about an account's chain state, from Postgres only: no RPC, no sync trigger.
+   * The backend keeps these rows fresh (webhooks, scheduler) and pushes `balance.changed` over SSE when they change,
+   * so the browser reads this once per view and again only when an event says something changed.
+   * Only the account's owner may read it; anything else looks like "not found".
+   */
+  @Get(":address/overview")
+  async getOverview(
+    @Param("address") address: string,
+    @Req() req: AuthRequest,
+    @Query("chainId") chainId?: string
+  ) {
+    const parsedAddress = parseAddress(address, "address");
+    const parsedChainId = chainId ? parseChainId(chainId) : req.auth.chainId;
+    const account = await this.accountsRepository.findSmartAccount(parsedAddress, parsedChainId);
+    if (!account || account.ownerEoa.toLowerCase() !== req.auth.sub.toLowerCase()) throw new NotFoundException("Smart account not found");
+    const [ledger, market] = await Promise.all([
+      this.accountsRepository.getLedger(parsedAddress, parsedChainId),
+      this.accountsRepository.getChainMarketData(parsedChainId)
+    ]);
+    return { address: parsedAddress.toLowerCase(), chainId: parsedChainId, ledger, market, serverTime: new Date().toISOString() };
   }
 
   /**

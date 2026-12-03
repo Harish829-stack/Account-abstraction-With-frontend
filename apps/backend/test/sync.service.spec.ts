@@ -149,3 +149,18 @@ describe("SyncService: one batched read per account, however many triggers", () 
     expect(repo.updateLedgerGuarded).not.toHaveBeenCalled();
   });
 });
+
+describe("SyncService: pushes only real changes", () => {
+  it("publishes balance.changed to the owner when a field changed, and nothing when it did not", async () => {
+    const publish = jest.fn(async () => undefined);
+    const { repo, reader } = setup();
+    const service = new SyncService({ ...repo, findSmartAccount: jest.fn(async () => ({ id: 7, ownerEoa: "0x00000000000000000000000000000000000000aa" })), updateLedgerGuarded: jest.fn()
+      .mockResolvedValueOnce({ applied: ["eth"], skipped: [], changed: ["ethBalanceWei"] })
+      .mockResolvedValueOnce({ applied: ["eth"], skipped: [], changed: [] }) } as never, reader as never, { publish } as never);
+    await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ type: "balance.changed", chainId: CHAIN.chainId, account: ADDRESS, owner: "0x00000000000000000000000000000000000000aa", changed: ["ethBalanceWei"] }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await service.syncAccount(ADDRESS, CHAIN.chainId, "FULL_SYNC");
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+});

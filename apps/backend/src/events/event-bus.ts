@@ -2,7 +2,15 @@ import { EventEmitter } from "node:events";
 import { Logger } from "@nestjs/common";
 import Redis from "ioredis";
 
-export type AaEventType = "userop.submitted" | "userop.confirmed" | "userop.reverted" | "userop.dropped";
+export type AaEventType =
+  | "userop.submitted"
+  | "userop.confirmed"
+  | "userop.reverted"
+  | "userop.dropped"
+  /** The cached ledger (ETH/USDC balance, allowance, Aave, deployed, session module) changed. Clients re-read the DB. */
+  | "balance.changed"
+  /** Modules, sessions, agents or other account state changed. Clients re-read the DB. */
+  | "account.updated";
 
 /**
  * What travels on the bus. Kept small and free of secrets: other services (dashboard, chatbot, financial agent)
@@ -19,6 +27,8 @@ export interface AaEvent {
   txHash?: string;
   blockNumber?: number;
   reason?: string;
+  /** For balance.changed: the ledger fields that changed (e.g. ["ethBalanceWei"]). Values are read from the API, not carried here. */
+  changed?: string[];
   source: string;
   at: string;
 }

@@ -1,9 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import * as ss from "@aa/smart-sessions";
 import { AccountsRepository } from "../accounts/accounts.repository";
 import { ChainReaderService, type ChainContracts, type LedgerSyncTag } from "../common/chain-reader";
 import { ActionTag, RESOURCE_TAGS, expandActionTags, type ActionTag as ActionTagType, type ResourceTag } from "../common/action-tags";
 import { LogThrottle, throttled } from "../common/log-throttle";
+import { EventBus } from "../events/event-bus";
 
 export const VALID_ACTION_TAGS = new Set<ActionTagType>(Object.values(ActionTag));
 
@@ -60,7 +61,8 @@ export class SyncService {
 
   constructor(
     private readonly repo: AccountsRepository,
-    private readonly chainReader: ChainReaderService
+    private readonly chainReader: ChainReaderService,
+    @Optional() @Inject(EventBus) private readonly bus?: EventBus
   ) {}
 
   /** Refreshes the cached ledger for one tag (or FULL_SYNC). Resolves once a read that started after this call finished. */
@@ -184,6 +186,10 @@ export class SyncService {
     } else if (Object.keys(read.ledger).length > 0) {
       const result = await this.repo.updateLedgerGuarded(account.id, read.ledger, read.block);
       if (result.skipped.length > 0) this.logger.debug(`[Sync] ${address}: kept newer values for ${result.skipped.join(",")}`);
+      // Push only real changes: a re-read that found the same numbers is not news and must not wake every client.
+      if ((result.changed ?? []).length > 0 && this.bus) {
+        void this.bus.publish({ type: "balance.changed", chainId, account: address, owner: account.ownerEoa, changed: result.changed, source: "sync" }).catch(() => undefined);
+      }
     }
     if (Object.keys(read.market).length > 0) {
       await this.repo.upsertChainMarketData(chainId, read.market);

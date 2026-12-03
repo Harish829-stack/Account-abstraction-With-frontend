@@ -24,6 +24,14 @@ type LedgerBlocks = Partial<Record<LedgerGroup, [number, number]>>;
 /** A recorded block older than this no longer blocks writes: covers reorgs and a dev chain that was reset. */
 const GUARD_TTL_MS = Number(process.env.LEDGER_BLOCK_GUARD_TTL_MS) > 0 ? Number(process.env.LEDGER_BLOCK_GUARD_TTL_MS) : 120_000;
 
+const LEDGER_SELECT = Object.fromEntries(Object.values(LEDGER_FIELD_GROUPS).flat().map((field) => [field, true])) as Record<string, true>;
+
+/** Names of the patched fields whose value differs from what is stored (undefined patch fields are ignored). */
+export function changedFields(before: Record<string, unknown> | null, patch: Record<string, unknown>): string[] {
+  if (!before) return Object.keys(LEDGER_SELECT).filter((field) => patch[field] !== undefined);
+  return Object.keys(LEDGER_SELECT).filter((field) => patch[field] !== undefined && patch[field] !== before[field]);
+}
+
 export function parseLedgerBlocks(value: unknown): LedgerBlocks {
   const out: LedgerBlocks = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -38,11 +46,32 @@ export interface GuardedLedgerResult {
   applied: LedgerGroup[];
   /** Groups left alone because the stored value was read at a newer block. */
   skipped: LedgerGroup[];
+  /** Ledger fields whose stored value actually changed (what clients care about; a re-read of the same value is not news). */
+  changed: string[];
 }
 
 @Injectable()
 export class AccountsRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Accounts whose cached ledger is older than `staleBefore`, split by activity so the scheduler can apply a
+   * different interval to each tier. "Active" means created recently or with a UserOperation recently; everything
+   * else is dormant and only gets the slow full pass. Oldest first, so a busy tier cannot starve itself.
+   */
+  async listSyncCandidates(input: { tier: "active" | "inactive"; activeSince: Date; staleBefore: Date; limit: number }) {
+    const activity: Prisma.SmartAccountWhereInput = {
+      OR: [{ deployedAt: { gte: input.activeSince } }, { userOps: { some: { createdAt: { gte: input.activeSince } } } }]
+    };
+    return this.prisma.smartAccount.findMany({
+      where: {
+        AND: [input.tier === "active" ? activity : { NOT: activity }, { OR: [{ ledgerUpdatedAt: null }, { ledgerUpdatedAt: { lt: input.staleBefore } }] }]
+      },
+      orderBy: [{ ledgerUpdatedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
+      take: input.limit,
+      select: { address: true, chainId: true, ledgerUpdatedAt: true, _count: { select: { webhookSubscriptions: true } } }
+    });
+  }
 
   findChain(chainId: number) {
     return this.prisma.chain.findUnique({ where: { chainId } });
@@ -105,12 +134,18 @@ export class AccountsRepository {
    */
   async updateLedgerGuarded(accountId: number, patch: LedgerPatch, block: number | undefined, nowMs = Date.now()): Promise<GuardedLedgerResult> {
     if (block === undefined) {
+      const before = await this.prisma.smartAccount.findUnique({ where: { id: accountId }, select: LEDGER_SELECT });
       await this.updateLedger(accountId, patch);
-      return { applied: (Object.keys(LEDGER_FIELD_GROUPS) as LedgerGroup[]).filter((g) => LEDGER_FIELD_GROUPS[g].some((f) => patch[f] !== undefined)), skipped: [] };
+      return {
+        applied: (Object.keys(LEDGER_FIELD_GROUPS) as LedgerGroup[]).filter((g) => LEDGER_FIELD_GROUPS[g].some((f) => patch[f] !== undefined)),
+        skipped: [],
+        changed: changedFields(before, patch as Record<string, unknown>)
+      };
     }
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ ledgerBlocks: unknown }>>`SELECT "ledgerBlocks" FROM "SmartAccount" WHERE "id" = ${accountId} FOR UPDATE`;
-      if (rows.length === 0) return { applied: [], skipped: [] };
+      if (rows.length === 0) return { applied: [], skipped: [], changed: [] };
+      const before = await tx.smartAccount.findUnique({ where: { id: accountId }, select: LEDGER_SELECT });
       const blocks = parseLedgerBlocks(rows[0].ledgerBlocks);
       const data: Record<string, unknown> = {};
       const applied: LedgerGroup[] = [];
@@ -133,7 +168,9 @@ export class AccountsRepository {
           data: { ...data, ledgerUpdatedAt: patch.ledgerUpdatedAt ?? new Date(nowMs), ledgerBlocks: blocks as unknown as Prisma.InputJsonValue }
         });
       }
-      return { applied, skipped };
+      const appliedPatch: LedgerPatch = {};
+      for (const group of applied) for (const field of LEDGER_FIELD_GROUPS[group]) (appliedPatch as Record<string, unknown>)[field] = patch[field];
+      return { applied, skipped, changed: changedFields(before, appliedPatch as Record<string, unknown>) };
     }, { timeout: 8_000 });
   }
 
