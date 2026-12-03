@@ -66,6 +66,10 @@ export interface AgentResponse {
   revokeCall?: AgentCall;
   budget?: string;
   maxUses?: number;
+  /** Cumulative amount used, same smallest unit as `budget` (wei for native/uniswap, 6-decimal USDC for erc20). */
+  spentUnits?: string;
+  /** Operations this agent has had included on-chain (counts against maxUses). */
+  usesCount?: number;
   recipients?: string[];
   name?: string;
   groupId?: string;

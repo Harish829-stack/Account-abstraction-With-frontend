@@ -134,11 +134,33 @@ model SessionKey {
   revokedAt      DateTime?
   authorizedAt   DateTime?
   rawPermissions Json
+  /// Cumulative amount this agent has used, in the scope's smallest unit (wei for native/uniswap, 6-decimal units for
+  /// erc20). Settled from the agent's confirmed operations (see AgentSpend), so it follows the on-chain budget.
+  spentUnits     String       @default("0")
+  /// Operations this agent has had included on-chain (counts against the session's maxUses).
+  usesCount      Int          @default(0)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  spends         AgentSpend[]
 
   @@unique([smartAccountId, keyAddress])
   @@index([smartAccountId, groupId])
+}
+
+/// One row per UserOperation an agent signed. It starts "pending" when the signature is issued and is settled once,
+/// by the confirmed/reverted/dropped event for that operation, so a retried event can never count twice.
+model AgentSpend {
+  id           Int        @id @default(autoincrement())
+  userOpHash   String     @unique
+  sessionKeyId Int
+  sessionKey   SessionKey @relation(fields: [sessionKeyId], references: [id], onDelete: Cascade)
+  amount       String
+  /// pending -> settled (included on-chain, counts) | void (dropped, never counted)
+  status       String     @default("pending")
+  createdAt    DateTime   @default(now())
+  settledAt    DateTime?
+
+  @@index([sessionKeyId, status])
 }
 
 model UserOperation {

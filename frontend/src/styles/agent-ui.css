@@ -910,3 +910,10 @@ button.pill {
 .row--user .markdown-body strong {
   color: #07090e;
 }
+
+.usage { padding: 8px 16px; border-bottom: 1px solid var(--border, rgba(255,255,255,.08)); overflow-x: auto; }
+.usage__table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.usage__table th { text-align: left; font-weight: 500; opacity: .6; padding: 4px 8px; white-space: nowrap; }
+.usage__table td { padding: 4px 8px; white-space: nowrap; }
+.usage__bar { display: block; height: 3px; margin-top: 3px; border-radius: 2px; background: rgba(255,255,255,.1); }
+.usage__bar > span { display: block; height: 100%; border-radius: 2px; background: currentColor; opacity: .7; }

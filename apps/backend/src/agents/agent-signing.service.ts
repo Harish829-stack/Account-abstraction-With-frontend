@@ -34,6 +34,24 @@ export function decodeExecution(callData: string): Call[] {
   throw new Error("Unsupported execution mode");
 }
 
+/**
+ * What an agent operation spends against its session budget, in the scope's smallest unit: ETH sent (native, Uniswap)
+ * or USDC moved (a transfer, or an Aave supply whose approve and deposit are the same amount). Returns 0n for
+ * anything else; it only runs on calldata that already passed assertAgentExecution.
+ */
+export function computeAgentSpend(callData: string, scope: string, contracts: Record<string, string>): bigint {
+  try {
+    const calls = decodeExecution(callData);
+    const same = (left: string, right?: string) => Boolean(right) && left.toLowerCase() === right?.toLowerCase();
+    if (scope === "native" || scope === "uniswap") return calls.reduce((sum, call) => sum + call.value, 0n);
+    if (scope === "erc20") {
+      if (calls.length === 1 && same(calls[0].target, contracts.usdcToken)) return BigInt(TOKEN.decodeFunctionData("transfer", calls[0].data)[1]);
+      if (calls.length === 2) return BigInt(DEPOSIT.decodeFunctionData("deposit", calls[1].data)[0]);
+    }
+  } catch { /* not a spend we can read */ }
+  return 0n;
+}
+
 // Independent of the model and chatbot: a signing request must match an enabled tool's exact shape.
 export function assertAgentExecution(
   callData: string,
@@ -223,7 +241,12 @@ export class AgentSigningService {
     // Local AES, KMS envelope or KMS-held key (AGENT_KEY_PROVIDER); the private key never reaches this code for KMS signing.
     const wallet = await this.keys.signerFor(agent.privateKey, accountAddress, chainId, agentAddress);
     // SmartSessions' OwnableValidator verifies a raw ECDSA signature over the userOpHash (no EIP-191 prefix).
-    return { signature: ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet)), userOpHash: hash };
+    const signature = ss.encodeUseSignature(session.permissionId, await ss.signUserOpHashForSession(hash, wallet));
+    // Best effort: the signature is already issued, and usage settles later from the operation's confirmed event.
+    try {
+      await this.agents.recordPendingSpend(agent.id, hash, computeAgentSpend(String(input.callData), agent.scope, contracts));
+    } catch { /* usage tracking must never block a valid signature */ }
+    return { signature, userOpHash: hash };
   }
 
   private async userOpHash(rpcUrl: string, entryPoint: string, input: Record<string, unknown>): Promise<string> {

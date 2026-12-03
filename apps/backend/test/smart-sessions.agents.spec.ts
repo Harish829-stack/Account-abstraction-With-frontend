@@ -49,10 +49,11 @@ describe("Smart Sessions agents", () => {
     rows = new Map();
     repo = {
       findChain: jest.fn(async () => chain),
+      recordPendingSpend: jest.fn(async () => undefined),
       findChainWithContracts: jest.fn(async () => chain),
       findSmartAccount: jest.fn(async () => ({ id: 1 })),
       upsertAgent: jest.fn(async (input: any, _id: number, raw: any) => {
-        const row = { keyAddress: input.agentAddress, name: input.name, groupId: input.groupId, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
+        const row = { id: 42, keyAddress: input.agentAddress, name: input.name, groupId: input.groupId, privateKey: input.privateKey, scope: input.scope, maxAmount: input.maxAmount,
           maxValueWei: input.maxValueWei, target: input.target, selector: "0x00000000", status: "pending", revoked: false,
           validAfter: input.validAfter, validUntil: input.validUntil, rawPermissions: raw, createdAt: new Date(), updatedAt: new Date() };
         rows.set(row.keyAddress, row); return row;
@@ -165,6 +166,14 @@ describe("Smart Sessions agents", () => {
       expect(signature.slice(0, 4)).toBe("0x00");
       expect(`0x${signature.slice(4, 68)}`).toBe(agent.permissionId);
       expect(recoverAddress(HASH, `0x${signature.slice(68)}`)).toBe(agent.agentAddress);
+      // What this signature will spend is remembered, to be settled when the operation is included.
+      expect(repo.recordPendingSpend).toHaveBeenCalledWith(42, HASH, 10n ** 15n);
+    });
+
+    it("still returns the signature when recording the pending spend fails", async () => {
+      enabled.mockResolvedValueOnce(true);
+      repo.recordPendingSpend.mockRejectedValueOnce(new Error("db down"));
+      await expect(signing.sign(ACCOUNT, agent.agentAddress, CHAIN, op)).resolves.toHaveProperty("signature");
     });
 
     it("refuses calls outside the session before touching the chain", async () => {

@@ -190,6 +190,8 @@ const publicAgentConfig = (agent) => {
         revokeCall: agent.revokeCall || null,
         budget: agent.budget || null,
         maxUses: agent.maxUses || null,
+        spentUnits: agent.spentUnits || '0',
+        usesCount: agent.usesCount || 0,
         recipients: agent.recipients || null
     };
 };

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import axios from '../utils/auth';
 import SafeMarkdown from '../components/SafeMarkdown';
 import { useChatbotContext } from '../context/ChatbotContext';
-import { assistantLabel, isAssistantMember } from "../utils/assistants";
+import { assistantLabel, isAssistantMember, agentUsageRows } from "../utils/assistants";
 import { useAppContext } from '../context/AppContext';
 import { ethers } from 'ethers';
 import { SmartAccountABI } from '../utils/abis';
@@ -371,6 +371,36 @@ function PendingActionCard({ action, onResolve }) {
   );
 }
 
+function AgentUsageTable({ assistant }) {
+  const rows = agentUsageRows(assistant);
+  if (rows.length === 0) return null;
+  return (
+    <div className="usage" role="region" aria-label="Assistant limits and usage">
+      <table className="usage__table">
+        <thead>
+          <tr><th>Agent</th><th>Scope</th><th>Per tx</th><th>Used / budget</th><th>Operations</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td title={r.key}>{`${r.key.slice(0, 6)}…${r.key.slice(-4)}`}</td>
+              <td>{r.scope.toUpperCase()}</td>
+              <td>{r.perTx ? `${r.perTx} ${r.symbol}` : "—"}</td>
+              <td>
+                {r.used} / {r.budget ?? "—"} {r.symbol}
+                {r.percent !== null && (
+                  <span className="usage__bar"><span style={{ width: `${r.percent}%` }} /></span>
+                )}
+              </td>
+              <td>{r.uses}{r.maxUses ? ` / ${r.maxUses}` : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function AgentWorkspace({
   assistants,
   activeAgent,
@@ -523,6 +553,8 @@ function AgentWorkspace({
           )}
         </div>
       </header>
+
+      <AgentUsageTable assistant={activeAgent} />
 
       <div className="ws__thread">
         {messages.length === 0 && (

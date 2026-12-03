@@ -224,6 +224,8 @@ export class AgentsService {
       groupId: agent.groupId || undefined,
       scope: agent.scope,
       maxAmount: agent.maxAmount || undefined,
+      spentUnits: agent.spentUnits,
+      usesCount: agent.usesCount,
       maxValueWei: agent.maxValueWei,
       target: agent.target,
       selector: agent.selector,

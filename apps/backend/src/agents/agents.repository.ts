@@ -13,6 +13,37 @@ export class AgentsRepository {
     return this.prisma.chain.findUnique({ where: { chainId } });
   }
 
+  /** Remembers what a signature will spend. Idempotent per operation (a repeated sign for the same hash is one row). */
+  async recordPendingSpend(sessionKeyId: number, userOpHash: string, amount: bigint): Promise<void> {
+    await this.prisma.agentSpend.upsert({
+      where: { userOpHash: userOpHash.toLowerCase() },
+      create: { userOpHash: userOpHash.toLowerCase(), sessionKeyId, amount: amount.toString() },
+      update: {}
+    });
+  }
+
+  /**
+   * Settles one operation's spend exactly once. "settled" adds it to the agent's used amount and operation count;
+   * "void" (dropped, never included) discards it. Returns the agent's account when something changed, else null
+   * (unknown operation, not an agent's, or already settled by an earlier delivery of the same event).
+   */
+  async settleSpend(userOpHash: string, outcome: "settled" | "void") {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.agentSpend.updateMany({
+        where: { userOpHash: userOpHash.toLowerCase(), status: "pending" },
+        data: { status: outcome, settledAt: new Date() }
+      });
+      if (claimed.count === 0) return null;
+      const spend = await tx.agentSpend.findUnique({ where: { userOpHash: userOpHash.toLowerCase() }, include: { sessionKey: { include: { smartAccount: true } } } });
+      if (!spend) return null;
+      if (outcome === "settled") {
+        // numeric arithmetic: wei amounts exceed what a JS number or a 64-bit integer can hold.
+        await tx.$executeRaw`UPDATE "SessionKey" SET "spentUnits" = ("spentUnits"::numeric + ${spend.amount}::numeric)::text, "usesCount" = "usesCount" + 1 WHERE "id" = ${spend.sessionKeyId}`;
+      }
+      return spend.sessionKey.smartAccount;
+    });
+  }
+
   findChainWithContracts(chainId: number) {
     return this.prisma.chain.findUnique({ where: { chainId }, include: { contracts: true } });
   }
