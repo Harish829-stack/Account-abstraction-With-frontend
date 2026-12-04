@@ -1014,14 +1014,14 @@ export const AppProvider = ({ children }) => {
       const network = await browserProvider.getNetwork();
       const currentChainId = Number(network.chainId);
 
+      const _signer = await browserProvider.getSigner();
+      const address = await _signer.getAddress();
+      // Configure sign-in first: every data read goes through the backend now, and the effects that fire on
+      // provider/chain/address changes must find the wallet session ready.
+      configureWalletAuth({ signer: _signer, address, chainId: currentChainId });
       setProvider(browserProvider);
       setChainId(currentChainId);
-
-      const _signer = await browserProvider.getSigner();
       setSigner(_signer);
-
-      const address = await _signer.getAddress();
-      configureWalletAuth({ signer: _signer, address, chainId: currentChainId });
       setEoaAddress(address);
 
       await loadEOABalances(address, browserProvider, { includeOwnership: true });
@@ -1138,14 +1138,12 @@ export const AppProvider = ({ children }) => {
             const network = await browserProvider.getNetwork();
             const currentChainId = Number(network.chainId);
 
-            setProvider(browserProvider);
-            setChainId(currentChainId);
-
             const _signer = await browserProvider.getSigner();
-            setSigner(_signer);
-
             const address = await _signer.getAddress();
             configureWalletAuth({ signer: _signer, address, chainId: currentChainId });
+            setProvider(browserProvider);
+            setChainId(currentChainId);
+            setSigner(_signer);
             setEoaAddress(address);
 
             await loadEOABalances(address, browserProvider, { includeOwnership: true });

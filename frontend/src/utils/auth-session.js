@@ -32,8 +32,16 @@ export function createWalletAuth({ baseUrl, origin, fetchImpl = fetch }) {
   }
 
   function configure(next) {
+    const address = next.address.toLowerCase();
+    const chainId = Number(next.chainId);
+    // The same wallet configured again (auto-connect racing a manual connect, a dev double-mount) keeps its session
+    // and any sign-in already in flight; only a different address or chain starts over.
+    if (wallet && wallet.address === address && wallet.chainId === chainId) {
+      wallet = { ...next, address, chainId };
+      return;
+    }
     clear();
-    wallet = { ...next, address: next.address.toLowerCase(), chainId: Number(next.chainId) };
+    wallet = { ...next, address, chainId };
   }
 
   async function signIn() {

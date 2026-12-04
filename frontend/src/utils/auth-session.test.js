@@ -43,3 +43,27 @@ test('a wallet switch invalidates a pending sign-in', async () => {
   release('test-signature');
   await assert.rejects(pending, /Wallet changed/);
 });
+
+test('configuring the same wallet again keeps the session and the sign-in already in flight', async () => {
+  let signs = 0;
+  const address = '0x1111111111111111111111111111111111111111';
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith('/challenge')) {
+      const now = Date.now();
+      return { ok: true, status: 201, json: async () => ({ challengeId: 'c1', message: [
+        'localhost:5173 wants you to sign in with your Ethereum account:', address, '',
+        'Sign in to AA Smart Wallet. This does not authorize transactions.', '', 'URI: http://localhost:5173',
+        'Version: 1', 'Chain ID: 421614', 'Nonce: abcdefgh1234',
+        `Issued At: ${new Date(now).toISOString()}`, `Expiration Time: ${new Date(now + 600000).toISOString()}`].join('\n') }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ accessToken: 't', address, chainId: 421614, expiresAt: Date.now() + 600000 }) };
+  };
+  const auth = createWalletAuth({ baseUrl: 'http://api', origin: 'http://localhost:5173', fetchImpl });
+  const signer = { signMessage: async () => { signs++; return '0xsig'; } };
+  auth.configure({ signer, address, chainId: 421614 });
+  const first = auth.headers();
+  auth.configure({ signer, address, chainId: 421614 });
+  assert.deepEqual(await first, { Authorization: 'Bearer t' });
+  assert.deepEqual(await auth.headers(), { Authorization: 'Bearer t' });
+  assert.equal(signs, 1);
+});
