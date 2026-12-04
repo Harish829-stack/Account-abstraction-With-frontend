@@ -19,6 +19,7 @@ import { WebhooksModule } from "./webhooks/webhooks.module";
 import { RpcModule } from "./common/rpc/rpc.module";
 import { EventsModule } from "./events/events.module";
 import { AaProxyModule } from "./aa-proxy/aa-proxy.module";
+import { ChainReadsModule } from "./chain-reads/chain-reads.module";
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { AaProxyModule } from "./aa-proxy/aa-proxy.module";
     ObservabilityModule,
     SyncModule,
     ActionsModule,
+    ChainReadsModule,
   ]
 })
 export class AppModule {}
