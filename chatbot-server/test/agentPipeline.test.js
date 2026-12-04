@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ethers } = require('ethers');
 const { describeIntent, simulateExecution, decideTier, publicPreview, BALANCE_READER } = require('../agentPipeline');
+const { SIM_HELPER_RUNTIME, SIM_HELPER_IN, SIM_HELPER_OUT } = require('../simHelper');
 const { encodeERC7579Single, encodeERC7579Batch, encodeERC20Transfer } = require('../userOpBuilder');
 const { createMemoryStore } = require('../kvStore');
 const { createPendingActions } = require('../pendingActions');
@@ -45,8 +46,9 @@ test('decideTier: auto only under the limit, to a known recipient, with a verifi
     assert.equal(decideTier({ intent, simulation: verified, knownRecipient: true, thresholds: { USDC: 0n, ETH: 0n } }).requiresConfirmation, true, '0 = always confirm');
 });
 
-/** Fake provider: balances in a map; eth_simulateV1 applies `effect` then answers the reads. */
-function fakeProvider({ balances, effect, simulate = true, revert = null }) {
+/** Fake provider: balances in a map; the eth_call override (SimHelper) and eth_simulateV1 apply `effect` then answer the reads. */
+const abi = ethers.AbiCoder.defaultAbiCoder();
+function fakeProvider({ balances, effect, simulate = true, override = true, revert = null }) {
     const key = (holder, asset) => `${holder.toLowerCase()}|${asset}`;
     const read = (state, holder, asset) => state.get(key(holder, asset)) ?? 0n;
     return {
@@ -57,6 +59,20 @@ function fakeProvider({ balances, effect, simulate = true, revert = null }) {
             return ethers.toBeHex(read(balances, holder, ethers.getAddress(tx.to)), 32);
         },
         async send(method, params) {
+            if (method === 'eth_call') {
+                if (!override) { const e = new Error('state override not supported'); e.error = { code: -32602 }; throw e; }
+                const [tx, tag, overrides] = params;
+                assert.equal(tag, 'latest');
+                assert.equal(tx.to, EP, 'helper runs at the EntryPoint address');
+                assert.equal(overrides[EP].code, SIM_HELPER_RUNTIME, 'helper code injected');
+                const [account, , assets, holders] = abi.decode(SIM_HELPER_IN, tx.data);
+                assert.equal(account, ACCOUNT);
+                const readAll = (state) => assets.map((a, i) => read(state, holders[i], a === ethers.ZeroAddress ? 'ETH' : ethers.getAddress(a)));
+                if (revert) return abi.encode(SIM_HELPER_OUT, [false, revert, readAll(balances), readAll(balances)]);
+                const after = new Map(balances);
+                effect(after, key);
+                return abi.encode(SIM_HELPER_OUT, [true, '0x', readAll(balances), readAll(after)]);
+            }
             assert.equal(method, 'eth_simulateV1');
             if (!simulate) { const e = new Error('the method eth_simulateV1 does not exist'); e.error = { code: -32601 }; throw e; }
             const [{ blockStateCalls: [{ stateOverrides, calls: [exec, ...reads] }] }] = params;
@@ -91,6 +107,28 @@ test('simulateExecution measures balance changes and flags mismatches', async ()
     assert.equal((await simulateExecution({ provider: drain, account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected })).verified, false);
 });
 
+test('simulateExecution uses the eth_call override first and eth_simulateV1 only when overrides are unavailable', async () => {
+    const intent = describeIntent('erc20_transfer', transferCall(3n), { account: ACCOUNT });
+    const balances = new Map([[`${ACCOUNT.toLowerCase()}|${USDC}`, 10n]]);
+    const effect = (s, k) => { s.set(k(ACCOUNT, USDC), 7n); s.set(k(ALICE, USDC), 3n); };
+    const viaOverride = await simulateExecution({ provider: fakeProvider({ balances, effect }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
+    assert.deepEqual([viaOverride.mode, viaOverride.verified], ['override', true]);
+    const viaSimulateV1 = await simulateExecution({ provider: fakeProvider({ balances, effect, override: false }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
+    assert.deepEqual([viaSimulateV1.mode, viaSimulateV1.verified], ['simulateV1', true]);
+});
+
+test('simulateExecution scales the shown balance changes for a repeated action', async () => {
+    const intent = describeIntent('erc20_transfer', transferCall(3n), { account: ACCOUNT, repeat: 3 });
+    const balances = new Map([[`${ACCOUNT.toLowerCase()}|${USDC}`, 20n]]);
+    const effect = (s, k) => { s.set(k(ACCOUNT, USDC), 17n); s.set(k(ALICE, USDC), 3n); };
+    for (const override of [true, false]) {
+        const sim = await simulateExecution({ provider: fakeProvider({ balances, effect, override }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected, repeat: 3 });
+        assert.equal(sim.verified, true, 'a single run is what is checked against the expected change');
+        const deltas = sim.diffs.map((d) => d.delta).filter((d) => d !== 0n).sort();
+        assert.deepEqual(deltas, [-9n, 9n], 'the totals shown are three runs');
+    }
+});
+
 test('simulateExecution: revert, insufficient funds and eth_call fallback', async () => {
     const intent = describeIntent('erc20_transfer', transferCall(3n), { account: ACCOUNT });
     const funded = new Map([[`${ACCOUNT.toLowerCase()}|${USDC}`, 10n]]);
@@ -100,9 +138,9 @@ test('simulateExecution: revert, insufficient funds and eth_call fallback', asyn
     const poor = await simulateExecution({ provider: fakeProvider({ balances: new Map([[`${ACCOUNT.toLowerCase()}|${USDC}`, 5n]]) }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected, repeat: 2 });
     assert.equal(poor.reverted, true);
     assert.match(poor.reason, /not enough/);
-    const noSimulate = await simulateExecution({ provider: fakeProvider({ balances: funded, simulate: false }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
+    const noSimulate = await simulateExecution({ provider: fakeProvider({ balances: funded, simulate: false, override: false }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
     assert.deepEqual([noSimulate.mode, noSimulate.reverted, noSimulate.verified], ['eth_call', false, false]);
-    const noSimulateRevert = await simulateExecution({ provider: fakeProvider({ balances: funded, simulate: false, revert: reason }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
+    const noSimulateRevert = await simulateExecution({ provider: fakeProvider({ balances: funded, simulate: false, override: false, revert: reason }), account: ACCOUNT, callData: transferCall(3n), entryPoint: EP, expected: intent.expected });
     assert.equal(noSimulateRevert.reverted, true);
 });
 

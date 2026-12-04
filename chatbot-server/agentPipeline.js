@@ -6,6 +6,7 @@
  *   decideTier      — run automatically, or ask the user to confirm first
  */
 const { ethers } = require('ethers');
+const { SIM_HELPER_RUNTIME, SIM_HELPER_IN, SIM_HELPER_OUT } = require('./simHelper');
 
 const ERC20 = new ethers.Interface([
     'function transfer(address,uint256)', 'function approve(address,uint256)', 'function balanceOf(address) view returns (uint256)'
@@ -109,6 +110,42 @@ function revertReason(data) {
     return `the transaction would revert (error ${data.slice(0, 10)})`;
 }
 
+const errorText = (error) => String(error?.info?.error?.message || error?.error?.message || error?.shortMessage || error?.message || error).slice(0, 200);
+const errorData = (error) => error?.data ?? error?.info?.error?.data ?? error?.error?.data;
+
+/**
+ * eth_call with a state override: SimHelper runs at the EntryPoint's address, reads balances, calls the account as the
+ * EntryPoint would, and reads them again, all in the same block. Works on any node with eth_call state overrides.
+ */
+async function simulateWithOverride({ provider, account, callData, entryPoint, watched }) {
+    const assets = watched.map((w) => (w.asset === ETH ? ethers.ZeroAddress : w.asset));
+    const holders = watched.map((w) => w.holder);
+    const data = ethers.AbiCoder.defaultAbiCoder().encode(SIM_HELPER_IN, [account, callData, assets, holders]);
+    const raw = await provider.send('eth_call', [{ to: entryPoint, data }, 'latest', { [entryPoint]: { code: SIM_HELPER_RUNTIME } }]);
+    const [ok, ret, before, after] = ethers.AbiCoder.defaultAbiCoder().decode(SIM_HELPER_OUT, raw);
+    return { ok, ret, before: Array.from(before, BigInt), after: Array.from(after, BigInt) };
+}
+
+function compare(expected, watched, before, after) {
+    const diffs = watched.map((w, i) => ({ holder: w.holder, asset: w.asset, before: before[i], after: after[i], delta: after[i] - before[i] }));
+    const mismatches = expected.filter((e) => {
+        const d = diffs.find((x) => x.holder === e.holder && x.asset === e.asset).delta;
+        return e.op === 'eq' ? d !== e.delta : d < e.delta;
+    });
+    return { diffs, mismatches };
+}
+
+/**
+ * The simulation runs the action once. For "N times" the same action runs N times in a row, so the balance changes
+ * shown to the user (and returned to the caller) are the single-run change times N. The per-run result is what is
+ * checked against `expected`; only the displayed totals are scaled.
+ */
+function scaleForRepeat(diffs, repeat) {
+    if (!(repeat > 1)) return diffs;
+    const n = BigInt(repeat);
+    return diffs.map((d) => ({ ...d, delta: d.delta * n, after: d.before + d.delta * n }));
+}
+
 const isMethodMissing = (error) => {
     const text = `${error?.error?.message || ''} ${error?.message || ''} ${error?.info?.error?.message || ''}`.toLowerCase();
     const code = error?.error?.code ?? error?.info?.error?.code;
@@ -132,6 +169,16 @@ async function simulateExecution({ provider, account, callData, entryPoint, expe
         if (have < -e.delta * BigInt(repeat)) return { mode: 'precheck', reverted: true, verified: false, reason: `not enough ${e.asset === ETH ? 'ETH' : 'tokens'} in the account for this action` };
     }
 
+    // 1. eth_call + state override (Infura, Alchemy, geth...): measures the real balance changes.
+    try {
+        const sim = await simulateWithOverride({ provider, account, callData, entryPoint, watched });
+        if (!sim.ok) return { mode: 'override', reverted: true, verified: false, reason: revertReason(ethers.hexlify(sim.ret)) };
+        const { diffs, mismatches } = compare(expected, watched, sim.before, sim.after);
+        return { mode: 'override', reverted: false, verified: mismatches.length === 0, diffs: scaleForRepeat(diffs, repeat), mismatches };
+    } catch (error) {
+        console.warn(`[Simulation] eth_call state-override simulation unavailable (${errorText(error)}); trying eth_simulateV1`);
+    }
+
     const exec = { from: entryPoint, to: account, data: callData };
     const reads = watched.map((w) => (w.asset === ETH
         ? { to: BALANCE_READER, data: ethers.zeroPadValue(w.holder, 32) }
@@ -143,26 +190,17 @@ async function simulateExecution({ provider, account, callData, entryPoint, expe
         }, 'latest']);
         const [first, ...rest] = block.calls;
         if (first.status !== '0x1') return { mode: 'simulateV1', reverted: true, verified: false, reason: revertReason(first.returnData || first.error?.data) };
-        const diffs = watched.map((w, i) => {
-            const after = BigInt(rest[i].returnData);
-            return { holder: w.holder, asset: w.asset, before: before[i], after, delta: after - before[i] };
-        });
-        const mismatches = expected.filter((e) => {
-            const d = diffs.find((x) => x.holder === e.holder && x.asset === e.asset).delta;
-            return e.op === 'eq' ? d !== e.delta : d < e.delta;
-        });
-        return { mode: 'simulateV1', reverted: false, verified: mismatches.length === 0, diffs, mismatches };
+        const { diffs, mismatches } = compare(expected, watched, before, rest.map((r) => BigInt(r.returnData)));
+        return { mode: 'simulateV1', reverted: false, verified: mismatches.length === 0, diffs: scaleForRepeat(diffs, repeat), mismatches };
     } catch (error) {
-        if (!isMethodMissing(error)) {
-            // A node that supports eth_simulateV1 but failed for another reason: still try the plain call below.
-            console.warn('[Simulation] eth_simulateV1 failed, falling back to eth_call');
-        }
+        // Say why, so "falling back" is never a mystery in the logs.
+        console.warn(`[Simulation] eth_simulateV1 ${isMethodMissing(error) ? 'not supported' : 'failed'} (${errorText(error)}); falling back to eth_call`);
     }
     try {
         await provider.call(exec);
         return { mode: 'eth_call', reverted: false, verified: false, diffs: [], mismatches: [] };
     } catch (error) {
-        const data = error?.data ?? error?.info?.error?.data;
+        const data = errorData(error);
         if (error?.code === 'CALL_EXCEPTION' || data) return { mode: 'eth_call', reverted: true, verified: false, reason: revertReason(data) };
         throw error;
     }

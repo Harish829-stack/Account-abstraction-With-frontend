@@ -525,7 +525,7 @@ export class RpcGateway {
       }
 
       const text = await response.text().catch(() => "");
-      let payload: { result?: unknown; error?: { code?: number; message?: string } } | undefined;
+      let payload: { result?: unknown; error?: { code?: number; message?: string; data?: unknown } } | undefined;
       try {
         payload = text ? JSON.parse(text) : undefined;
       } catch {
@@ -549,6 +549,7 @@ export class RpcGateway {
         throw classifyRpcFailure({
           method,
           code: payload.error.code,
+          data: payload.error.data,
           message: payload.error.message || `${method} RPC error`,
           retryAfterHeader: response.headers.get("retry-after")
         });

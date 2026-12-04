@@ -12,7 +12,7 @@ const {
     buildAndSendAgentOp,
     waitForUserOp
 } = require('./userOpBuilder');
-const { resolvePaymasterRoute } = require('./paymasterRouter');
+const { planGas, publicGasPlan, gasNoteFor } = require('./paymasterRouter');
 const { toPublicError } = require('./errorTranslator');
 const { ActionTag } = require('@aa/action-tags');
 const smartSessions = require('@aa/smart-sessions');
@@ -650,10 +650,16 @@ app.post('/api/chat', async (req, res) => {
             decision('CONFIRM_REQUIRED', { reason: tier.reasons.join('; '), callData, promptHash,
                 details: { tool: toolName, summary: intent.text, actionId: pending.id, simulation: simulation.mode } });
             await remember(`Asked the owner to confirm: ${intent.text}.`);
+            // How gas will be paid, shown on the same card: paymaster enabled, or what to do to enable it.
+            let gas = null;
+            try {
+                const nonce = await readAgentNonce(chainProvider, smartAccountAddress);
+                gas = publicGasPlan(await planGasForAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, nonce }));
+            } catch { console.warn('[Chat] Could not plan gas for the confirmation card.'); }
             return reply(200, {
                 reply: `Please confirm: ${intent.text}. I need your approval because ${tier.reasons.join('; ')}.`,
                 ops: [],
-                pendingAction: { id: pending.id, expiresAt: new Date(pending.expiresAt).toISOString(), reasons: tier.reasons, ...preview }
+                pendingAction: { id: pending.id, expiresAt: new Date(pending.expiresAt).toISOString(), reasons: tier.reasons, gas, ...preview }
             });
         }
         const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags });
@@ -734,8 +740,9 @@ app.post('/api/chat/actions/:id/confirm', async (req, res) => {
             return send(200, { reply: `I checked again before sending and it would not go through${simulation.reason ? `: ${simulation.reason}` : ''}. Nothing was sent.`, ops: [], preview });
         }
         const outcome = await executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData: action.callData, localChain,
-            activeChainInfo, bundlerUrl, repeatCount: action.repeatCount, operationTags: TOOL_ACTION_TAGS[action.toolName] || [ActionTag.FULL_SYNC] });
-        if (outcome.status === 409 && outcome.body?.code === 'ACCOUNT_BUSY') {
+            activeChainInfo, bundlerUrl, repeatCount: action.repeatCount, operationTags: TOOL_ACTION_TAGS[action.toolName] || [ActionTag.FULL_SYNC],
+            gasMode: req.body?.gasMode === 'native' ? 'native' : 'auto' });
+        if (outcome.status === 409 && (outcome.body?.code === 'ACCOUNT_BUSY' || outcome.body?.code === 'PAYMASTER_REJECTED')) {
             // Nothing was sent: keep the confirmation usable once the running action finishes.
             await pendingActions.restore(action);
             await idem.abandon();
@@ -817,11 +824,63 @@ async function loadAgentContext({ requestedChainId, localChain, smartAccountAddr
     return { activeChainInfo, rpcUrl, bundlerUrl, chainProvider, config };
 }
 
+/** The account's next Smart Sessions nonce (sequence 0 for the agent's validator key). */
+async function readAgentNonce(chainProvider, smartAccountAddress) {
+    const entryPoint = new ethers.Contract(
+        smartSessions.ADDRESSES.ENTRY_POINT_V07,
+        ['function getNonce(address sender, uint192 key) view returns (uint256)'],
+        chainProvider
+    );
+    return entryPoint.getNonce(smartAccountAddress, smartSessions.smartSessionsNonceKey());
+}
+
+/**
+ * How gas would be paid for this action right now (paymaster or ETH, and why). Used for the confirmation card and again
+ * at execution, so what the user saw is what is checked. gasMode 'native' = the user chose ETH.
+ */
+async function planGasForAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, nonce, gasMode = 'auto' }) {
+    const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
+    const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
+    const gasTokenAddress = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
+    const { maxFeePerGas } = await getDynamicGasFees(chainProvider, bundlerUrl);
+    const dummyOp = {
+        sender: smartAccountAddress,
+        nonce: '0x' + BigInt(nonce).toString(16),
+        callData,
+        callGasLimit: '0x0',
+        verificationGasLimit: '0x0',
+        preVerificationGas: '0x0',
+        maxFeePerGas: '0x' + maxFeePerGas.toString(16),
+        maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
+        paymaster: '0x',
+        paymasterVerificationGasLimit: '0x',
+        paymasterPostOpGasLimit: '0x',
+        paymasterData: '0x',
+        // Smart Sessions USE stub (every agent is a Smart Sessions agent)
+        signature: getStubSignature({ nonce }, { permissionId: config.permissionId }),
+    };
+    let gasEstimate;
+    try {
+        gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
+    } catch (estErr) {
+        console.warn('[Gas] Estimation failed for planning, using safe fallbacks:', estErr.message);
+        gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
+    }
+    // The paymaster charges with its own on-chain prices; this rate only sizes the fee shown to the user.
+    const ethPriceUsd = paymasterAddress && gasTokenAddress ? await getEthPriceUsd(requestedChainId) : null;
+    const tokenEthExchangeRate = ethPriceUsd === null ? null : BigInt(Math.round(ethPriceUsd * 1e6));
+    return planGas({
+        provider: chainProvider, smartAccountAddress, paymasterAddress, gasTokenAddress,
+        permitsPaymaster: config.permitsPaymaster, gasMode, tokenEthExchangeRate, gasEstimate, maxFeePerGas,
+        entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
+    });
+}
+
 /**
  * Signs and sends an already-approved action (auto tier, or confirmed by the user). One action at a time per account,
  * so nonces never collide. Returns { status, body } instead of writing the response.
  */
-async function executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags }) {
+async function executeAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, repeatCount, operationTags, gasMode = 'auto' }) {
     const result = (status, body) => ({ status, body });
     try {
     return await withAccountLock(`${requestedChainId}|${smartAccountAddress.toLowerCase()}`, async () => {
@@ -850,71 +909,19 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
         };
         const opsResults = [];
 
-        // ── Waterfall Gas Routing ────────────────────────────────────────────
-        // Route A → custom token paymaster, Route B → native ETH fallback, Route C → throws, message returned to user
-        let paymasterRoute = null;
-        let gasNote = '';
-        const paymasterAddress = localChain.paymaster || activeChainInfo?.contracts?.paymaster || '';
-        const gasTokenAddress  = localChain.gasToken || activeChainInfo?.contracts?.usdcToken || '';
-
-        if (paymasterAddress && gasTokenAddress) {
-            try {
-                const { getDynamicGasFees, estimateUserOperationGas } = require('./userOpBuilder');
-                const { maxFeePerGas } = await getDynamicGasFees(chainProvider, bundlerUrl);
-                const dummyOp = {
-                    sender: smartAccountAddress,
-                    nonce: '0x' + baseNonce.toString(16),
-                    callData,
-                    callGasLimit: '0x0',
-                    verificationGasLimit: '0x0',
-                    preVerificationGas: '0x0',
-                    maxFeePerGas: '0x' + maxFeePerGas.toString(16),
-                    maxPriorityFeePerGas: '0x' + maxFeePerGas.toString(16),
-                    paymaster: '0x',
-                    paymasterVerificationGasLimit: '0x',
-                    paymasterPostOpGasLimit: '0x',
-                    paymasterData: '0x',
-                    // Smart Sessions USE stub (every agent is a Smart Sessions agent)
-                    signature: getStubSignature({ nonce: baseNonce }, { permissionId: config.permissionId }),
-                };
-
-                let gasEstimate;
-                try {
-                    gasEstimate = await estimateUserOperationGas(dummyOp, bundlerUrl);
-                } catch (estErr) {
-                    console.warn('[PaymasterRouter] Estimation failed for routing, using safe fallbacks:', estErr.message);
-                    gasEstimate = { callGasLimit: '2000000', verificationGasLimit: '1000000', preVerificationGas: '100000' };
-                }
-
-                // Token cost uses the cached Chainlink ETH/USD price from the backend. Without a fresh price the token
-                // paymaster is not used: pay gas in ETH rather than charge USDC at a guessed rate.
-                const ethPriceUsd = await getEthPriceUsd(requestedChainId);
-                if (ethPriceUsd === null) throw Object.assign(new Error('price unavailable'), { code: 'PRICE_UNAVAILABLE' });
-                const tokenEthExchangeRate = BigInt(Math.round(ethPriceUsd * 1e6));
-
-                paymasterRoute = await resolvePaymasterRoute({
-                    provider: chainProvider,
-                    smartAccountAddress,
-                    paymasterAddress,
-                    gasTokenAddress,
-                    tokenEthExchangeRate,
-                    gasEstimate,
-                    maxFeePerGas,
-                    entryPointAddress: smartSessions.ADDRESSES.ENTRY_POINT_V07,
-                });
-
-                gasNote = paymasterRoute.gasNote || '';
-                console.log(`[Chat] Gas route resolved: Route ${paymasterRoute.route}`);
-            } catch (routeErr) {
-                if (routeErr?.code !== 'PRICE_UNAVAILABLE') {
-                    return result(400, toPublicError(routeErr, 'There are not enough funds to pay gas for this action.'));
-                }
-                paymasterRoute = null;
-                gasNote = 'Gas paid in ETH: no current ETH/USD price for the USDC gas option.';
-            }
-        } else {
-            gasNote = 'Gas paid in native ETH (paymaster not configured).';
+        // ── Gas plan: the same decision the confirmation card showed, re-checked against the current chain state ──
+        let plan;
+        try {
+            plan = await planGasForAction({ requestedChainId, smartAccountAddress, config, chainProvider, callData, localChain, activeChainInfo, bundlerUrl, nonce: baseNonce, gasMode });
+        } catch (planErr) {
+            return result(400, toPublicError(planErr, 'There are not enough funds to pay gas for this action.'));
         }
+        if (!plan.canPay) {
+            return result(400, { code: 'INSUFFICIENT_GAS', error: 'There are not enough funds to pay gas for this action. Add ETH to the account or increase the paymaster allowance.', gas: publicGasPlan(plan) });
+        }
+        const paymasterRoute = plan.route;
+        const gasNote = gasNoteFor(plan);
+        console.log(`[Chat] Gas plan: ${plan.mode} (${plan.status})`);
 
         for (let i = 0; i < repeatCount; i++) {
             const currentNonce = baseNonce + BigInt(i);
@@ -938,16 +945,31 @@ async function executeAction({ requestedChainId, smartAccountAddress, config, ch
                 if (receipt?.receipt?.transactionHash) txUrl = `${explorerUrl}/tx/${receipt.receipt.transactionHash}`;
                 opsResults.push({ iteration: i + 1, opHash, txUrl, tags: operationTags });
             } catch (err) {
+                if (err?.code === 'PAYMASTER_REJECTED' && opsResults.length === 0) {
+                    // Nothing was sent: the caller keeps the confirmation usable and offers ETH.
+                    console.warn(`[Chat] Paymaster rejected the operation: ${err.detail || ''}`);
+                    return result(409, { code: 'PAYMASTER_REJECTED', error: 'The paymaster could not sponsor this operation, so nothing was sent. You can pay the gas in ETH instead.', gas: publicGasPlan(plan), ops: [] });
+                }
+                if (err?.code === 'USEROP_TIMEOUT' || err?.code === 'USEROP_REJECTED') {
+                    const short = `${String(err.opHash).slice(0, 10)}…${String(err.opHash).slice(-6)}`;
+                    const bundlerStatus = err.fate?.status || 'unknown';
+                    console.error(`[Chat] Operation ${i + 1} ${err.code}: ${err.opHash} (bundler status: ${bundlerStatus})`);
+                    const message = err.code === 'USEROP_REJECTED'
+                        ? `The bundler rejected the operation ${short} (status: ${bundlerStatus}). It was not executed.`
+                        : `The operation ${short} was not confirmed in time (bundler status: ${bundlerStatus}). It may still confirm, so check History before trying again.`;
+                    return result(opsResults.length > 0 ? 207 : 504, { code: err.code, error: message, opHash: err.opHash, bundlerStatus, opsResults });
+                }
                 console.error(`[Chat] Operation ${i + 1} failed:`, String(err?.shortMessage || err?.message || err).slice(0, 600));
                 // Partial success is still a result the client must not blindly retry.
                 return result(opsResults.length > 0 ? 207 : 500, { ...toPublicError(err), opsResults });
             }
         }
 
-        const routeTag = paymasterRoute?.route === 'A' ? ' via custom token paymaster' : ' via native ETH';
+        // What was really used: the plan, never the route that was merely considered.
         return result(200, {
-            reply: `I have initiated ${repeatCount} operation(s) on your behalf${routeTag}. ${gasNote}`.trim(),
-            ops: opsResults
+            reply: `I have initiated ${repeatCount} operation(s) on your behalf. ${gasNote}`.trim(),
+            ops: opsResults,
+            gas: publicGasPlan(plan)
         });
     });
     } catch (error) {

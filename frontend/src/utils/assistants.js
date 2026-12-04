@@ -59,16 +59,12 @@ export function agentUsageRows(assistant) {
     const decimals = DECIMALS[m.scope] ?? 18;
     const symbol = SYMBOL[m.scope] || "";
     const used = formatUnitsExact(m.spentUnits, decimals);
-    const budgetRaw = m.budget != null && m.budget !== "" ? String(m.budget) : null;
-    let percent = null;
-    if (budgetRaw !== null) {
-      try {
-        const scale = 10n ** BigInt(decimals);
-        const [w, f = ""] = budgetRaw.split(".");
-        const budgetUnits = BigInt(w || "0") * scale + BigInt((f + "0".repeat(decimals)).slice(0, decimals) || "0");
-        if (budgetUnits > 0n) percent = Math.min(100, Number((BigInt(String(m.spentUnits || "0").split(".")[0] || "0") * 10000n) / budgetUnits) / 100);
-      } catch { percent = null; }
-    }
+    // The backend sends the budget in the scope's smallest unit (same as spentUnits), so both are formatted the same way.
+    const toUnits = (value) => { try { return BigInt(String(value ?? "0").split(".")[0] || "0"); } catch { return 0n; } };
+    const hasBudget = m.budget != null && m.budget !== "";
+    const budgetUnits = hasBudget ? toUnits(m.budget) : 0n;
+    const budgetRaw = hasBudget ? formatUnitsExact(m.budget, decimals) : null;
+    const percent = budgetUnits > 0n ? Math.min(100, Number((toUnits(m.spentUnits) * 10000n) / budgetUnits) / 100) : null;
     return {
       key: m.agentAddress,
       scope: m.scope,

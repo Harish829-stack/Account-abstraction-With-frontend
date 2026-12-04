@@ -355,26 +355,34 @@ export const ChatbotProvider = ({ children }) => {
     };
 
     /** Confirm or cancel an action the assistant prepared. The server runs its own stored, re-simulated calldata. */
-    const resolvePendingAction = async (actionId, decision) => {
+    const resolvePendingAction = async (actionId, decision, options = {}) => {
         if (!activeAgentAddress || !actionId) return;
         const agentAddress = activeAgentAddress;
-        const markResolved = (status) => setAgentMessages(agentAddress, (prev) => prev.map((m) => (
-            m.pendingAction?.id === actionId ? { ...m, pendingAction: { ...m.pendingAction, status } } : m
+        const markResolved = (status, extra = {}) => setAgentMessages(agentAddress, (prev) => prev.map((m) => (
+            m.pendingAction?.id === actionId ? { ...m, pendingAction: { ...m.pendingAction, status, ...extra } } : m
         )));
+        const gasMode = options.gasMode === "native" ? "native" : undefined;
         markResolved(decision === "confirm" ? "confirming" : "cancelling");
         setIsChatLoading(true);
         try {
             // Same key for the same decision on the same action: a double click or retry cannot send twice.
             const res = await axios.post(`${CHATBOT_API_URL}/api/chat/actions/${actionId}/${decision}`, {
                 smartAccountAddress,
-                chainId: chainId ? chainId.toString() : String(getDefaultChainId())
-            }, { headers: { "Idempotency-Key": `${decision}-${actionId}` } });
+                chainId: chainId ? chainId.toString() : String(getDefaultChainId()),
+                ...(gasMode ? { gasMode } : {})
+            }, { headers: { "Idempotency-Key": `${decision}-${actionId}${gasMode ? `-${gasMode}` : ""}` } });
             markResolved(decision === "confirm" ? "confirmed" : "cancelled");
             (res.data.ops || []).forEach((op) => {
                 if (op.opHash) trackOp(op.opHash, `${activeAgent?.name || "AI Agent"} Operation ${op.iteration || ""}`.trim(), { tags: op.tags });
             });
             setAgentMessages(agentAddress, (prev) => [...prev, { role: "agent", content: res.data.reply || "Done.", ops: res.data.ops || [] }]);
         } catch (e) {
+            if (e?.response?.data?.code === "PAYMASTER_REJECTED") {
+                // Nothing was sent and the server kept the confirmation: let the user choose ETH on the same card.
+                markResolved("pending", { gasRejected: true });
+                setAgentMessages(agentAddress, (prev) => [...prev, { role: "agent", content: e.response.data.error }]);
+                return;
+            }
             markResolved("failed");
             setAgentMessages(agentAddress, (prev) => [...prev, {
                 role: "agent",

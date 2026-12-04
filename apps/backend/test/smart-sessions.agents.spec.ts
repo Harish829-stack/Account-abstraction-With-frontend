@@ -119,6 +119,8 @@ describe("Smart Sessions agents", () => {
     expect(agent.validatorType).toBe("smart-sessions");
     expect(agent.status).toBe("pending");
     expect(agent.enableCall?.to).toBe(ss.ADDRESSES.SMART_SESSIONS);
+    // New sessions let the user pay gas through the paymaster (the signer pins which one).
+    expect(agent.permitsPaymaster).toBe(true);
     expect(agent.revokeCall?.data).toContain(agent.permissionId!.slice(2));
     const stored = rows.get(agent.agentAddress).rawPermissions;
     expect(ss.getPermissionId(stored.session)).toBe(agent.permissionId);

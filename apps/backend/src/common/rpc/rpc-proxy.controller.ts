@@ -3,6 +3,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { parseChainId } from "../validation";
 import { sanitizeRpcMessage } from "./classify";
 import { getRpcGateway } from "./index";
+import { RpcError } from "./types";
 
 /** Read-only methods other services may use. Nothing that sends a transaction or touches an account key. */
 export const PROXY_ALLOWED_METHODS: ReadonlySet<string> = new Set([
@@ -12,7 +13,7 @@ export const PROXY_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "eth_simulateV1"
 ]);
 
-interface RpcEnvelope { jsonrpc: "2.0"; id: unknown; result?: unknown; error?: { code: number; message: string } }
+interface RpcEnvelope { jsonrpc: "2.0"; id: unknown; result?: unknown; error?: { code: number; message: string; data?: string } }
 
 /**
  * Internal JSON-RPC endpoint for the other services (chatbot, financial agent). They used to hold the chain's RPC URL
@@ -39,7 +40,15 @@ export class RpcProxyController {
       const result = await getRpcGateway().call<unknown>(chain.rpcUrl, method, params, { timeoutMs: 12_000 });
       return { jsonrpc: "2.0", id, result };
     } catch (error) {
-      return { jsonrpc: "2.0", id, error: { code: -32000, message: sanitizeRpcMessage((error as Error).message || "RPC failed", 300) } };
+      // Keep the node's own code and revert data for reverts: without them an eth_call revert reaches the caller as
+      // "missing revert data" and custom errors (FailedOp, PolicyViolation, ...) cannot be decoded.
+      const details = error instanceof RpcError && error.kind === "deterministic" ? error.details : undefined;
+      const code = typeof details?.code === "number" ? details.code : -32000;
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code, message: sanitizeRpcMessage((error as Error).message || "RPC failed", 300), ...(details?.data ? { data: details.data } : {}) }
+      };
     }
   }
 }

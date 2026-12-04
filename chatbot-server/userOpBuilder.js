@@ -232,6 +232,7 @@ async function sendUserOperation(userOp, bundlerUrl) {
     if (data.error) {
       throw new Error(data.error.message || JSON.stringify(data.error));
     }
+    console.log(`[Bundler] accepted UserOp ${data.result} (maxFeePerGas=${opToSend.maxFeePerGas}, priority=${opToSend.maxPriorityFeePerGas}, paymaster=${opToSend.paymaster || 'none'})`);
     return data.result; 
   } catch (error) {
     if (error.response && error.response.data && error.response.data.error) {
@@ -241,9 +242,131 @@ async function sendUserOperation(userOp, bundlerUrl) {
   }
 }
 
+// Signed ops we sent, kept briefly so a rejected op can be replayed against the EntryPoint to learn why.
+const sentOps = new Map();
+function rememberSentOp(opHash, packedOp, entryPointAddress, provider, rpcUserOp, bundlerUrl) {
+  sentOps.set(String(opHash).toLowerCase(), { packedOp, entryPointAddress, provider, rpcUserOp, bundlerUrl });
+  while (sentOps.size > 20) sentOps.delete(sentOps.keys().next().value);
+}
+
+// Replays the op as EntryPoint.handleOps via eth_call. Validation failures surface as FailedOp(opIndex, "AAxx ...").
+async function dryRunSentOp(opHash) {
+  const rec = sentOps.get(String(opHash).toLowerCase());
+  if (!rec) return 'no stored op to replay';
+  const iface = new ethers.Interface([
+    'function handleOps((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature)[] ops,address beneficiary)',
+    'error FailedOp(uint256 opIndex,string reason)',
+    'error FailedOpWithRevert(uint256 opIndex,string reason,bytes inner)'
+  ]);
+  try {
+    // Beneficiary must be a plain address: a contract that rejects ETH would make the dry run fail for its own reason.
+    const data = iface.encodeFunctionData('handleOps', [[rec.packedOp], '0x000000000000000000000000000000000000dEaD']);
+    await rec.provider.call({ to: rec.entryPointAddress, data, from: '0x000000000000000000000000000000000000dEaD' });
+    return 'handleOps dry run succeeded (the op is valid right now)';
+  } catch (e) {
+    const raw = e?.data || e?.info?.error?.data || e?.error?.data || e?.revert?.data;
+    try {
+      const parsed = raw ? iface.parseError(raw) : null;
+      if (parsed) {
+        const base = `${parsed.name}: ${parsed.args[1]}${parsed.args[2] ? ` inner=${parsed.args[2]}` : ''}`;
+        return /AA3\d/.test(String(parsed.args[1])) ? `${base} | paymaster probe: ${await paymasterValidationProbe(rec)}` : base;
+      }
+    } catch {}
+    return `dry run reverted without a decodable reason (inconclusive): ${String(e?.shortMessage || e?.message || e).slice(0, 200)}`;
+  }
+}
+
+// Replays only the paymaster's validation, called as the EntryPoint (the only caller it accepts). This names the
+// real cause of an AA33: an allowance or balance that is too small, a revert reason, or running out of gas.
+async function paymasterValidationProbe(rec) {
+  try {
+    const op = rec.packedOp;
+    const pmd = ethers.getBytes(op.paymasterAndData || '0x');
+    if (pmd.length < 72) return 'op has no paymaster data';
+    const paymaster = ethers.getAddress(ethers.hexlify(pmd.slice(0, 20)));
+    const pmVerGas = BigInt(ethers.hexlify(pmd.slice(20, 36)));
+    const pmPostGas = BigInt(ethers.hexlify(pmd.slice(36, 52)));
+    const token = ethers.getAddress(ethers.hexlify(pmd.slice(52, 72)));
+    const agl = ethers.getBytes(op.accountGasLimits), gf = ethers.getBytes(op.gasFees);
+    const verGas = BigInt(ethers.hexlify(agl.slice(0, 16))), callGas = BigInt(ethers.hexlify(agl.slice(16, 32)));
+    const maxFee = BigInt(ethers.hexlify(gf.slice(16, 32)));
+    const maxCost = (verGas + callGas + pmVerGas + pmPostGas + BigInt(op.preVerificationGas)) * maxFee;
+    const pmIface = new ethers.Interface([
+      'function validatePaymasterUserOp((address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData,bytes signature) userOp,bytes32 userOpHash,uint256 maxCost) returns (bytes context,uint256 validationData)'
+    ]);
+    const data = pmIface.encodeFunctionData('validatePaymasterUserOp', [op, ethers.ZeroHash, maxCost]);
+    const erc20 = new ethers.Contract(token, ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)'], rec.provider);
+    const [bal, allow, code] = await Promise.all([
+      erc20.balanceOf(op.sender).catch(() => null), erc20.allowance(op.sender, paymaster).catch(() => null), rec.provider.getCode(token).catch(() => null)
+    ]);
+    const out = [`maxCost=${maxCost} wei`, `pmVerificationGasLimit=${pmVerGas}`, `token=${token} hasCode=${code && code !== '0x'}`, `tokenBalance=${bal} allowance=${allow}`];
+    try {
+      await rec.provider.call({ to: paymaster, from: rec.entryPointAddress, data });
+      out.push('validatePaymasterUserOp: ok');
+    } catch (e) {
+      const raw = e?.data || e?.info?.error?.data || e?.error?.data || e?.revert?.data;
+      out.push(`validatePaymasterUserOp reverted: ${e?.revert?.args?.[0] || (raw && raw !== '0x' ? raw : 'empty revert data')} (${String(e?.shortMessage || e?.message || e).slice(0, 160)})`);
+    }
+    try {
+      const used = await rec.provider.estimateGas({ to: paymaster, from: rec.entryPointAddress, data });
+      out.push(`validation gas used ~${used} of ${pmVerGas} allowed`);
+    } catch (e) { out.push('validation gas estimate failed'); }
+    return out.join(' | ');
+  } catch (e) {
+    return `paymaster probe failed: ${String(e?.message || e).slice(0, 200)}`;
+  }
+}
+
+// Asks the bundler to validate the exact signed op again (real signature, final gas limits) and reports its current
+// minimum gas price next to the fees we sent. Pimlico's own words are the most reliable reason for a rejection.
+async function bundlerSecondOpinion(opHash) {
+  const rec = sentOps.get(String(opHash).toLowerCase());
+  if (!rec?.rpcUserOp || !rec.bundlerUrl) return 'no stored op';
+  const out = [];
+  try {
+    await estimateUserOperationGas(rec.rpcUserOp, rec.bundlerUrl);
+    out.push('bundler re-validation: ok');
+  } catch (e) {
+    out.push(`bundler re-validation: ${String(e?.message || e).slice(0, 400)}`);
+  }
+  try {
+    const { data } = await axios.post(rec.bundlerUrl, { jsonrpc: '2.0', id: 1, method: 'pimlico_getUserOperationGasPrice', params: [] }, { timeout: 5000 });
+    const f = data?.result;
+    if (f) out.push(`bundler gas price now: slow=${f.slow?.maxFeePerGas} standard=${f.standard?.maxFeePerGas} fast=${f.fast?.maxFeePerGas} (we sent maxFee=${rec.rpcUserOp.maxFeePerGas} priority=${rec.rpcUserOp.maxPriorityFeePerGas})`);
+  } catch {}
+  try {
+    const fee = await rec.provider.getFeeData();
+    out.push(`chain now: gasPrice=${fee.gasPrice} maxFee=${fee.maxFeePerGas} priority=${fee.maxPriorityFeePerGas}`);
+  } catch {}
+  return out.join(' | ');
+}
+
+// What does the bundler say about an op it no longer reports a receipt for? Pimlico exposes a status call
+// (not_found / not_submitted / submitted / rejected / reverted / included / failed); other bundlers only know getUserOperationByHash.
+async function describeUserOpFate(opHash, rpcUrl) {
+  const call = async (method) => {
+    try {
+      const res = await axios.post(rpcUrl, { jsonrpc: "2.0", id: 1, method, params: [opHash] },
+        { headers: { "Content-Type": "application/json" }, timeout: 10000, maxRedirects: 0 });
+      return res.data?.error ? { error: res.data.error.message || JSON.stringify(res.data.error) } : { result: res.data?.result };
+    } catch (e) {
+      return { error: String(e?.response?.data?.error?.message || e?.message || e) };
+    }
+  };
+  const status = await call("pimlico_getUserOperationStatus");
+  const byHash = await call("eth_getUserOperationByHash");
+  return {
+    status: status.result?.status || null,
+    transactionHash: status.result?.transactionHash || null,
+    known: byHash.result != null,
+    detail: status.error ? `status: ${status.error}` : ''
+  };
+}
+
 async function waitForUserOp(opHash, timeoutMs = 90000, bundlerUrl = null) {
   const rpcUrl = bundlerUrl || process.env.BUNDLER_URL;
   const startTime = Date.now();
+  let polls = 0;
   
   while (Date.now() - startTime < timeoutMs) {
     try {
@@ -264,12 +387,37 @@ async function waitForUserOp(opHash, timeoutMs = 90000, bundlerUrl = null) {
     } catch (e) {
       // Ignore network errors during polling
     }
+
+    // Every ~20s ask the bundler whether it still has the op, so a rejected op fails fast with a reason.
+    if (++polls % 10 === 0) {
+      const fate = await describeUserOpFate(opHash, rpcUrl);
+      if (fate.status === "rejected" || fate.status === "failed" || fate.status === "reverted") {
+        fate.dryRun = await dryRunSentOp(opHash);
+        fate.secondOpinion = await bundlerSecondOpinion(opHash);
+        console.error(`[Bundler] UserOp ${opHash} ${fate.status}. EntryPoint dry run: ${fate.dryRun}`);
+        console.error(`[Bundler] second opinion: ${fate.secondOpinion}`);
+        const err = new Error(`UserOp ${opHash} was ${fate.status} by the bundler`);
+        err.code = 'USEROP_REJECTED';
+        err.opHash = opHash;
+        err.fate = fate;
+        throw err;
+      }
+    }
     
     // Wait 2 seconds before polling again
     await new Promise(r => setTimeout(r, 2000));
   }
-  
-  throw new Error(`Timeout waiting for UserOp ${opHash} to be mined`);
+
+  const fate = await describeUserOpFate(opHash, rpcUrl);
+  fate.dryRun = await dryRunSentOp(opHash);
+  fate.secondOpinion = await bundlerSecondOpinion(opHash);
+  console.error(`[Bundler] second opinion: ${fate.secondOpinion}`);
+  console.error(`[Bundler] UserOp ${opHash} not mined in ${timeoutMs}ms. status=${fate.status} knownToBundler=${fate.known} ${fate.detail} dryRun=${fate.dryRun}`);
+  const err = new Error(`Timeout waiting for UserOp ${opHash} to be mined (bundler status: ${fate.status || 'unknown'}, ${fate.known ? 'still known to the bundler' : 'no longer known to the bundler'})`);
+  err.code = 'USEROP_TIMEOUT';
+  err.opHash = opHash;
+  err.fate = fate;
+  throw err;
 }
 
 module.exports = {
@@ -285,6 +433,16 @@ module.exports = {
   buildAndSendAgentOp,
   waitForUserOp
 };
+
+/** The paymaster the user chose was refused (estimation or send). Nothing was sent; the caller may offer ETH instead. */
+class PaymasterRejectedError extends Error {
+  constructor(detail) {
+    super('The paymaster could not sponsor this operation.');
+    this.name = 'PaymasterRejectedError';
+    this.code = 'PAYMASTER_REJECTED';
+    this.detail = String(detail || '').slice(0, 300);
+  }
+}
 
 /**
  * Builds, signs, and sends a UserOp for an AI agent session key.
@@ -348,17 +506,11 @@ async function buildAndSendAgentOp(
             est = await estimateUserOperationGas(rpcUserOp, bundlerUrl);
         } catch (e) {
             if (usePaymaster) {
-                console.warn("Paymaster estimation failed (possibly insufficient allowance/balance). Falling back to native gas.", e.message);
-                usePaymaster = false;
-                rpcUserOp.paymaster = "0x";
-                rpcUserOp.paymasterVerificationGasLimit = "0x";
-                rpcUserOp.paymasterPostOpGasLimit = "0x";
-                rpcUserOp.paymasterData = "0x";
-                // Retry estimation without paymaster
-                est = await estimateUserOperationGas(rpcUserOp, bundlerUrl);
-            } else {
-                throw e; // Rethrow if native estimation fails
+                // Never switch to ETH behind the user's back: they were shown (and approved) the paymaster.
+                console.warn("Paymaster estimation failed:", e.message);
+                throw new PaymasterRejectedError(e.message);
             }
+            throw e; // Native estimation failed
         }
         
         if (usePaymaster) {
@@ -413,23 +565,15 @@ async function buildAndSendAgentOp(
 
     try {
         const opHash = await sendUserOperation(rpcUserOp, bundlerUrl);
+        try { rememberSentOp(opHash, packUserOp(rpcUserOp), entryPointAddress, provider, { ...rpcUserOp }, bundlerUrl); } catch {}
         return opHash;
     } catch (e) {
-        if (usePaymaster && e.message && (e.message.includes("AA33") || e.message.toLowerCase().includes("paymaster"))) {
-            console.warn("sendUserOperation failed with paymaster error. Falling back to native gas payment.", e.message);
-            return await buildAndSendAgentOp(
-                agentWallet,
-                provider,
-                smartAccountAddress,
-                callData,
-                entryPointAddress,
-                validatorAddress,
-                nonce,
-                bundlerUrl,
-                null, // Force native path
-                sessionInfo
-            );
+        if (usePaymaster && e.message && (/AA3\d/.test(e.message) || e.message.toLowerCase().includes("paymaster"))) {
+            console.warn("sendUserOperation failed with a paymaster error:", e.message);
+            throw new PaymasterRejectedError(e.message);
         }
         throw e;
     }
 }
+
+module.exports.PaymasterRejectedError = PaymasterRejectedError;

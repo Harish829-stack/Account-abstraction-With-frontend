@@ -37,4 +37,11 @@ describe("internal RPC proxy", () => {
     expect(out.error?.code).toBe(-32000);
     expect(JSON.stringify(out)).not.toContain("SECRETKEY123");
   });
+  it("passes a revert's code and data through so callers can decode custom errors", async () => {
+    const { RpcError } = jest.requireActual("../src/common/rpc/types");
+    const revert = new RpcError("execution reverted", "deterministic", "eth_call", { code: 3, data: "0x220266b6" + "00".repeat(32) });
+    gateway.mockReturnValue({ call: jest.fn(async () => { throw revert; }) } as never);
+    const out = await build(ACTIVE).forward("84532", { id: 2, method: "eth_call", params: [] });
+    expect(out.error).toEqual({ code: 3, message: "execution reverted", data: "0x220266b6" + "00".repeat(32) });
+  });
 });

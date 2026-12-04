@@ -48,6 +48,8 @@ export interface ClassifyInput {
   aborted?: boolean;
   networkFailure?: boolean;
   retryAfterHeader?: string | null;
+  /** error.data from the node, kept only when it is plain hex revert data. */
+  data?: unknown;
 }
 
 function parseRetryAfter(value: string | null | undefined): number | undefined {
@@ -67,8 +69,9 @@ export function classifyRpcFailure(input: ClassifyInput): RpcError {
   const message = sanitizeRpcMessage(input.message || "");
   const { method, status, code } = input;
   const retryAfterMs = parseRetryAfter(input.retryAfterHeader);
+  const data = typeof input.data === "string" && /^0x[0-9a-fA-F]*$/.test(input.data) && input.data.length <= 65_536 ? input.data : undefined;
   const make = (kind: RpcErrorKind, extra: ConstructorParameters<typeof RpcError>[3] = {}) =>
-    new RpcError(message || `${method} ${kind}`, kind, method, { status, code, retryAfterMs, ...extra });
+    new RpcError(message || `${method} ${kind}`, kind, method, { status, code, retryAfterMs, ...(data ? { data } : {}), ...extra });
 
   if (input.aborted) return make("timeout");
   if (input.networkFailure) return make("network");

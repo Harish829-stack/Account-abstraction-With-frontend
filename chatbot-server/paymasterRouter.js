@@ -62,6 +62,20 @@ function calcWorstCaseEthFee(gasEstimate, maxFeePerGas) {
  * @param {string} smartAccountAddress
  * @returns {Promise<bigint>} deposit in wei
  */
+// ERC-7562 MIN_UNSTAKE_DELAY. This paymaster returns a context, reads its own storage and moves tokens into its own
+// balance during validation (EREP-050, STO-031, STO-032): bundlers only allow that for a staked paymaster and re-check
+// it just before bundling, so an unstaked one has its operations accepted and then dropped ("rejected").
+const MIN_UNSTAKE_DELAY_SEC = 86400;
+async function getPaymasterStakeInfo(provider, entryPointAddress, paymasterAddress) {
+  try {
+    const ep = new ethers.Contract(entryPointAddress, ENTRY_POINT_ABI_FRAGMENT, provider);
+    const info = await ep.getDepositInfo(paymasterAddress);
+    return { deposit: BigInt(info.deposit), staked: Boolean(info.staked), stake: BigInt(info.stake), unstakeDelaySec: Number(info.unstakeDelaySec) };
+  } catch {
+    return null;
+  }
+}
+
 async function getEntryPointDeposit(provider, entryPointAddress, smartAccountAddress) {
   try {
     const ep = new ethers.Contract(entryPointAddress, ENTRY_POINT_ABI_FRAGMENT, provider);
@@ -190,4 +204,162 @@ async function resolvePaymasterRoute(opts) {
   );
 }
 
-module.exports = { resolvePaymasterRoute, calcWorstCaseEthFee };
+// ── Gas plan (what the confirmation card shows, and what execution uses) ──────────────────────────────────────────
+
+const PAYMASTER_ABI_FRAGMENT = [
+  'function maxNativePriceUsd() view returns (uint256)',
+  'function NATIVE_USD_FEED_DECIMALS() view returns (uint8)',
+  'function tokenConfigs(address) view returns (bool enabled, uint8 decimals, uint8 feedDecimals, address tokenUsdFeed, uint256 minTokenPriceUsd)',
+];
+
+// Same margins buildAndSendAgentOp applies to the bundler's estimate when a paymaster is attached.
+// Measured: validatePaymasterUserOp (USDC transferFrom through a proxy) used ~174k gas, so 150k ran out of gas (AA33,
+// empty revert data). Leave generous headroom; unused gas is not charged.
+const PM_VERIFICATION_GAS_LIMIT = 400000n;
+const PM_POSTOP_GAS_LIMIT = 250000n;
+const withMargin = (value, floor) => {
+  const v = (BigInt(value || 0) * 15n) / 10n;
+  return v < floor ? floor : v;
+};
+
+/**
+ * What MultiTokenPaymaster.validatePaymasterUserOp pulls from the account before the op runs:
+ * maxCost (wei) converted with the paymaster's own price ceiling, not the live price. This, not the live-price fee,
+ * is the allowance and balance the op needs.
+ */
+function paymasterPreCharge({ maxCostWei, tokenDecimals, tokenFeedDecimals, minTokenPriceUsd, maxNativePriceUsd, nativeFeedDecimals }) {
+  const numerator = BigInt(maxCostWei) * BigInt(maxNativePriceUsd) * 110n * 10n ** BigInt(tokenDecimals) * 10n ** BigInt(tokenFeedDecimals);
+  const denominator = 10n ** 18n * BigInt(minTokenPriceUsd) * 100n * 10n ** BigInt(nativeFeedDecimals);
+  return denominator === 0n ? 0n : numerator / denominator;
+}
+
+const fmtUnits = (amount, decimals) => {
+  const text = ethers.formatUnits(amount, decimals);
+  return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+};
+
+/**
+ * Decides how gas is paid for one action and explains it. Never throws for "cannot use the paymaster"; the caller
+ * decides what to do with { mode, status, canPay }.
+ *
+ * status: 'enabled' | 'needs_allowance' | 'needs_balance' | 'not_permitted' | 'not_configured' | 'price_unavailable'
+ *         | 'token_not_accepted' | 'user_declined'
+ * mode:   'paymaster' only when status === 'enabled' and the user did not ask for ETH; otherwise 'native'.
+ */
+async function planGas(opts) {
+  const {
+    provider, smartAccountAddress, paymasterAddress, gasTokenAddress, tokenSymbol = 'USDC',
+    permitsPaymaster, gasMode = 'auto', tokenEthExchangeRate, gasEstimate, maxFeePerGas, entryPointAddress,
+  } = opts;
+
+  const worstCaseEthFee = calcWorstCaseEthFee(gasEstimate, maxFeePerGas);
+  const nativeNeeded = (worstCaseEthFee * GAS_BUFFER_BPS) / 100n;
+  const plan = {
+    mode: 'native', status: 'not_configured', canPay: false, route: null,
+    token: { address: gasTokenAddress || null, symbol: tokenSymbol, decimals: 6 },
+    required: null, estimatedFee: null, balance: null, allowance: null,
+    native: { available: 0n, needed: nativeNeeded, ok: false },
+  };
+
+  const [nativeBalance, epDeposit] = await Promise.all([
+    provider.getBalance(smartAccountAddress).then(BigInt).catch(() => 0n),
+    entryPointAddress ? getEntryPointDeposit(provider, entryPointAddress, smartAccountAddress) : 0n,
+  ]);
+  plan.native.available = nativeBalance + epDeposit;
+  plan.native.ok = plan.native.available >= nativeNeeded;
+
+  const finish = (status, mode = 'native') => {
+    plan.status = status;
+    plan.mode = mode;
+    plan.canPay = mode === 'paymaster' ? true : plan.native.ok;
+    return plan;
+  };
+
+  if (!paymasterAddress || !gasTokenAddress) return finish('not_configured');
+  if (permitsPaymaster !== true) return finish('not_permitted');
+
+  const gasToken = new ethers.Contract(gasTokenAddress, ERC20_ABI_FRAGMENT, provider);
+  const pm = new ethers.Contract(paymasterAddress, PAYMASTER_ABI_FRAGMENT, provider);
+  const [balance, allowance, cfg, maxNativePriceUsd, nativeFeedDecimals] = await Promise.all([
+    gasToken.balanceOf(smartAccountAddress).then(BigInt).catch(() => 0n),
+    gasToken.allowance(smartAccountAddress, paymasterAddress).then(BigInt).catch(() => 0n),
+    pm.tokenConfigs(gasTokenAddress).catch(() => null),
+    pm.maxNativePriceUsd().then(BigInt).catch(() => null),
+    pm.NATIVE_USD_FEED_DECIMALS().then(Number).catch(() => null),
+  ]);
+  plan.balance = balance;
+  plan.allowance = allowance;
+  if (!cfg || !cfg.enabled || maxNativePriceUsd === null || nativeFeedDecimals === null) return finish('token_not_accepted');
+  plan.token.decimals = Number(cfg.decimals);
+
+  // Gas limits exactly as they will be set on the op, plus 10% for a fee move between this check and sending.
+  const totalGas = withMargin(gasEstimate.callGasLimit, 500000n) + withMargin(gasEstimate.verificationGasLimit, 500000n)
+    + withMargin(gasEstimate.preVerificationGas, 0n) + PM_VERIFICATION_GAS_LIMIT + PM_POSTOP_GAS_LIMIT;
+  const maxCostWei = (totalGas * BigInt(maxFeePerGas) * 110n) / 100n;
+  plan.required = paymasterPreCharge({
+    maxCostWei, tokenDecimals: cfg.decimals, tokenFeedDecimals: cfg.feedDecimals,
+    minTokenPriceUsd: cfg.minTokenPriceUsd, maxNativePriceUsd, nativeFeedDecimals,
+  });
+  if (tokenEthExchangeRate) {
+    plan.estimatedFee = (((worstCaseEthFee * BigInt(tokenEthExchangeRate)) / 10n ** 18n) * GAS_BUFFER_BPS) / 100n;
+  }
+
+  if (gasMode === 'native') return finish('user_declined');
+  if (entryPointAddress) {
+    const minStake = BigInt(process.env.PAYMASTER_MIN_STAKE_WEI || '1');
+    const pmInfo = await getPaymasterStakeInfo(provider, entryPointAddress, paymasterAddress);
+    plan.paymasterStake = pmInfo;
+    if (!pmInfo) return finish('paymaster_unreadable');
+    if (!pmInfo.staked || pmInfo.stake < minStake || pmInfo.unstakeDelaySec < MIN_UNSTAKE_DELAY_SEC) return finish('paymaster_unstaked');
+    if (pmInfo.deposit < maxCostWei) return finish('paymaster_underfunded');
+  }
+  if (!tokenEthExchangeRate) return finish('price_unavailable');
+  if (balance < plan.required) return finish('needs_balance');
+  if (allowance < plan.required) return finish('needs_allowance');
+
+  plan.route = {
+    route: 'A',
+    paymaster: paymasterAddress,
+    paymasterVerificationGasLimit: '0x' + PM_VERIFICATION_GAS_LIMIT.toString(16),
+    paymasterPostOpGasLimit: '0x' + PM_POSTOP_GAS_LIMIT.toString(16),
+    paymasterData: gasTokenAddress,
+  };
+  return finish('enabled', 'paymaster');
+}
+
+/** The part of a plan the client may see: strings only, no raw routing fields. */
+function publicGasPlan(plan) {
+  const d = plan.token.decimals;
+  const show = (v) => (v === null || v === undefined ? null : fmtUnits(v, d));
+  return {
+    mode: plan.mode,
+    canPay: plan.canPay,
+    paymaster: {
+      status: plan.status,
+      symbol: plan.token.symbol,
+      estimatedFee: show(plan.estimatedFee),
+      // The allowance the paymaster needs, and what the account has given it.
+      requiredAllowance: show(plan.required),
+      allowance: show(plan.allowance),
+      balance: show(plan.balance),
+    },
+    native: { enough: plan.native.ok },
+  };
+}
+
+const GAS_NOTES = {
+  enabled: (p) => `Gas paid in ${p.token.symbol} through the paymaster.`,
+  needs_allowance: () => 'Gas paid in ETH. Increase your USDC allowance to use the paymaster.',
+  needs_balance: (p) => `Gas paid in ETH. The account does not hold enough ${p.token.symbol} for the paymaster.`,
+  not_permitted: () => 'Gas paid in ETH. This assistant was created before paymaster support; create a new assistant to use it.',
+  not_configured: () => 'Gas paid in ETH (no paymaster configured).',
+  price_unavailable: () => 'Gas paid in ETH (no current ETH/USD price for the paymaster).',
+  token_not_accepted: (p) => `Gas paid in ETH (the paymaster does not accept ${p.token.symbol}).`,
+  user_declined: () => 'Gas paid in ETH, as you chose.',
+  paymaster_unstaked: () => 'Gas paid in ETH. The paymaster is not staked with the EntryPoint, so bundlers drop its operations.',
+  paymaster_underfunded: () => 'Gas paid in ETH. The paymaster\'s ETH deposit at the EntryPoint is too low.',
+  paymaster_unreadable: () => 'Gas paid in ETH (the paymaster\'s EntryPoint stake could not be read).',
+};
+const gasNoteFor = (plan) => (GAS_NOTES[plan.status] || (() => ''))(plan);
+
+module.exports = { resolvePaymasterRoute, calcWorstCaseEthFee, planGas, publicGasPlan, gasNoteFor, paymasterPreCharge };

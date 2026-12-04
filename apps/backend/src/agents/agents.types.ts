@@ -60,6 +60,8 @@ export interface AgentResponse {
   /** Always "smart-sessions" (Nexus 1.3.3). Retired SessionKeyValidator rows are reported as revoked. */
   validatorType: "smart-sessions";
   permissionId?: string;
+  /** Smart Sessions: whether this session lets its user ops carry a paymaster (sessions created before gas sponsorship do not). */
+  permitsPaymaster?: boolean;
   /** Smart Sessions: the call the OWNER must execute (via the account) to enable this session. */
   enableCall?: AgentCall;
   /** Smart Sessions: the call the OWNER executes to revoke this session. */

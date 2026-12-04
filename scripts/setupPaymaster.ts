@@ -21,6 +21,7 @@ async function main() {
   // 1. Add Stake
   // Staking is required by the bundler to prevent griefing.
   // console.log(`\nAdding Stake of ${ethers.formatEther(STAKE_AMOUNT)} native tokens with a 1-day delay...`);
+  // Staking is NOT optional for MultiTokenPaymaster (see scripts/addStake.ts). Run addStake.ts, or uncomment:
   // const tx1 = await paymaster.addStake(UNSTAKE_DELAY_SEC, { value: STAKE_AMOUNT });
   // await tx1.wait();
   // console.log("✅ Stake added successfully!");

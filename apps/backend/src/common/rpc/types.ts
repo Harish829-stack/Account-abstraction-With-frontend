@@ -25,6 +25,8 @@ export class RpcError extends Error {
       retryAfterMs?: number;
       /** True when a write may have reached the node even though we saw a failure. */
       ambiguous?: boolean;
+      /** Revert data the node returned (hex). Callers need it to decode custom errors such as FailedOp. */
+      data?: string;
     } = {}
   ) {
     super(message);

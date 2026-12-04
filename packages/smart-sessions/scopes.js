@@ -167,6 +167,9 @@ function compileScopeSession(p) {
     agent, salt, account: acct, actions,
     // ValueLimit rejects 0, so erc20 sessions rely on UniAction's valueLimitPerUse = 0 on every action instead.
     userOpPolicies: [window, policies.usageLimit(BigInt(maxUses)), ...(nativeBudget > 0n ? [policies.valueLimit(nativeBudget)] : [])],
+    // Lets this agent's ops carry a paymaster (the user chooses ETH or the USDC paymaster per action). Which paymaster is
+    // accepted is pinned off-chain by the signing service (assertAgentGas); no policy here inspects paymasterAndData.
+    permitPaymaster: true,
   });
   return {
     session,

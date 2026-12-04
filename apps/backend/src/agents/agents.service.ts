@@ -209,6 +209,7 @@ export class AgentsService {
     const smart = record ? {
       validatorType: "smart-sessions" as const,
       permissionId: record.permissionId,
+      permitsPaymaster: record.session.permitERC4337Paymaster === true,
       enableCall: call(ss.enableSessionsCall([record.session])),
       revokeCall: call(ss.removeSessionCall(record.permissionId)),
       budget: record.summary.budget,

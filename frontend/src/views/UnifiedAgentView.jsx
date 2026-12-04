@@ -366,8 +366,48 @@ function CreateAssistantStep({ onCreate, isCreating }) {
 }
 
 /* ---------- 3. workspace ---------- */
+/** How gas will be paid for the action on the card: the paymaster is on, or what to do to turn it on. */
+function GasLine({ gas, onIncreaseAllowance }) {
+  if (!gas) return null;
+  const pm = gas.paymaster || {};
+  const small = { fontSize: "12.5px" };
+  if (gas.mode === "paymaster") {
+    return (
+      <span style={small}>
+        Gas: <strong>paymaster enabled</strong>, paid in {pm.symbol}{pm.estimatedFee ? ` (up to about ${pm.estimatedFee} ${pm.symbol})` : ""}.
+      </span>
+    );
+  }
+  if (!gas.canPay) {
+    return (
+      <span style={{ ...small, color: "var(--danger, #c0392b)" }}>
+        Not enough ETH to pay gas{pm.status === "needs_allowance" ? ", and the paymaster needs a larger allowance" : ""}. Add ETH to the account{pm.status === "needs_allowance" ? " or increase the allowance" : ""}.
+        {pm.status === "needs_allowance" && <> <button type="button" className="new-btn new-btn-ghost" style={{ padding: "0 8px" }} onClick={onIncreaseAllowance}>Increase allowance</button></>}
+      </span>
+    );
+  }
+  const why = {
+    needs_allowance: <>To use the paymaster, increase your {pm.symbol} allowance{pm.requiredAllowance ? ` (needs at least ${pm.requiredAllowance}, approved ${pm.allowance ?? "0"})` : ""}. <button type="button" className="new-btn new-btn-ghost" style={{ padding: "0 8px" }} onClick={onIncreaseAllowance}>Increase allowance</button></>,
+    needs_balance: <>The account does not hold enough {pm.symbol} for the paymaster.</>,
+    not_permitted: <>This assistant was created before paymaster support. Create a new assistant to use it.</>,
+    token_not_accepted: <>The paymaster does not accept {pm.symbol}.</>,
+    price_unavailable: <>The paymaster is unavailable right now (no current price).</>,
+    paymaster_unstaked: <>The paymaster is not staked with the EntryPoint, so bundlers drop its operations. Its owner needs to stake it.</>,
+    paymaster_underfunded: <>The paymaster's ETH deposit at the EntryPoint is too low.</>,
+    paymaster_unreadable: <>The paymaster's EntryPoint stake could not be checked.</>,
+    user_declined: <>You chose to pay in ETH.</>,
+  }[pm.status];
+  return (
+    <span className="label__muted" style={small}>
+      Gas: paid in ETH. {why}
+    </span>
+  );
+}
+
 /** Confirmation card: the server's own summary and simulated balance changes, never the model's wording. */
 function PendingActionCard({ action, onResolve }) {
+  const { setCurrentView } = useAppContext();
+  const goToAllowance = () => setCurrentView("paymaster");
   // Expiry is tracked with a timer (rendering must stay pure).
   const [expired, setExpired] = useState(false);
   useEffect(() => {
@@ -394,9 +434,18 @@ function PendingActionCard({ action, onResolve }) {
       {action.reasons?.length > 0 && (
         <span className="label__muted" style={{ fontSize: "12.5px" }}>Needs approval: {action.reasons.join("; ")}.</span>
       )}
+      {status === "pending" && action.gasRejected ? (
+        <span style={{ fontSize: "12.5px" }}>The paymaster could not sponsor this operation, so nothing was sent. You can pay the gas in ETH instead.</span>
+      ) : (
+        <GasLine gas={action.gas} onIncreaseAllowance={goToAllowance} />
+      )}
       {status === "pending" ? (
-        <div style={{ display: "flex", gap: "8px" }}>
-          <button className="new-btn new-btn-mint" disabled={busy} onClick={() => onResolve?.(action.id, "confirm")}>Confirm</button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          {action.gasRejected ? (
+            <button className="new-btn new-btn-mint" disabled={busy} onClick={() => onResolve?.(action.id, "confirm", { gasMode: "native" })}>Confirm, pay gas in ETH</button>
+          ) : (
+            <button className="new-btn new-btn-mint" disabled={busy || action.gas?.canPay === false} onClick={() => onResolve?.(action.id, "confirm")}>Confirm</button>
+          )}
           <button className="new-btn new-btn-ghost" disabled={busy} onClick={() => onResolve?.(action.id, "cancel")}>Cancel</button>
         </div>
       ) : (
