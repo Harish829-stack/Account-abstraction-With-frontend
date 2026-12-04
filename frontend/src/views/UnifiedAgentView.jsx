@@ -14,7 +14,7 @@ import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
 import { useToast } from '../context/ToastContext';
 import { useConfirmDialog } from '../components/ConfirmDialog';
-import { getAgentPause, setAgentPause } from '../utils/backendApi';
+import { getAccountChainState, getAaveUsdc, getAgentPause, getFinancialPortfolio, getMarketPrices, setAgentPause } from '../utils/backendApi';
 
 /* ---------- icons ---------- */
 const BotIcon = ({ size = 16 }) => (
@@ -746,7 +746,7 @@ export default function UnifiedAgentView() {
         isChatLoading: isChatbotLoading
     } = useChatbotContext();
     const { 
-        smartAccountAddress, provider, signer, eoaAddress, env, chainId, 
+        smartAccountAddress, provider, signer, eoaAddress, env, chainId, isSmartAccountDeployed,
         refreshInstalledModules, installedModules, trackOp, refreshLightData, refreshTrigger, agentsVersion
     } = useAppContext();
 
@@ -800,23 +800,23 @@ export default function UnifiedAgentView() {
             const next = { ...financialContextRef.current };
             try {
                 const [portfolioRes, pricesRes, aaveRes] = await Promise.allSettled([
-                    axios.get(`${FINANCIAL_API}/api/financial/portfolio/${resolvedChainId}/${smartAccountAddress}`),
-                    axios.get(`${FINANCIAL_API}/api/financial/market/prices?chainId=${resolvedChainId}`),
-                    axios.get(`${FINANCIAL_API}/api/financial/aave/${resolvedChainId}/usdc`)
+                    getFinancialPortfolio({ chainId: resolvedChainId, smartAccountAddress }),
+                    getMarketPrices({ chainId: resolvedChainId }),
+                    getAaveUsdc({ chainId: resolvedChainId })
                 ]);
 
                 if (portfolioRes.status === "fulfilled") {
-                    next.portfolio = portfolioRes.value.data;
+                    next.portfolio = portfolioRes.value;
                     setPortfolio(next.portfolio);
                 }
 
                 if (pricesRes.status === "fulfilled") {
-                    next.prices = pricesRes.value.data.prices;
+                    next.prices = pricesRes.value;
                     setPrices(next.prices);
                 }
 
-                if (aaveRes.status === "fulfilled" && aaveRes.value.data && !aaveRes.value.data.error) {
-                    next.aaveMarket = { ...aaveRes.value.data, supplyCap: "12000000000" };
+                if (aaveRes.status === "fulfilled" && aaveRes.value && !aaveRes.value.error) {
+                    next.aaveMarket = { ...aaveRes.value, supplyCap: "12000000000" };
                     setAaveMarket(next.aaveMarket);
                 }
 
@@ -993,9 +993,9 @@ export default function UnifiedAgentView() {
 
             // 2. One owner user op: deploy the Nexus 1.3.3 account (first time only), install the
             //    SmartSessions validator (first time only) + enable each session.
-            const deployed = (await provider.getCode(smartAccountAddress)) !== "0x";
-            const accountContract = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-            const installed = deployed && await accountContract.isModuleInstalled(1, SMART_SESSIONS_ADDRESS, "0x");
+            const deployed = Boolean(isSmartAccountDeployed);
+            const chainState = await getAccountChainState({ smartAccountAddress, chainId, force: true });
+            const installed = Boolean(chainState?.modules?.ok && chainState.modules.rawValidators.some((v) => v.toLowerCase() === SMART_SESSIONS_ADDRESS.toLowerCase()));
             const calls = [];
             if (!installed) {
                 const accountIface = new ethers.Interface(SmartAccountABI);
@@ -1044,7 +1044,7 @@ export default function UnifiedAgentView() {
     };
 
     const handleSyncAgents = async () => {
-        if (!smartAccountAddress || !provider) return;
+        if (!smartAccountAddress || !chainId) return;
         setIsSyncing(true);
         try {
             // Nexus 1.3.3: agents are SmartSessions sessions, re-checked on-chain (isPermissionEnabled)

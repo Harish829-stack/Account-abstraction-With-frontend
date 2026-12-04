@@ -3,7 +3,7 @@ import { ethers } from 'ethers';
 import { useAppContext } from '../context/AppContext';
 import { useToast } from '../context/ToastContext';
 import { Fingerprint, ShieldCheck, Zap, Settings, ChevronRight, XCircle, CheckCircle, AlertTriangle, Loader, RefreshCw } from 'lucide-react';
-import { SmartAccountABI, IEntryPointABI, WebAuthnValidatorABI } from '../utils/abis';
+import { SmartAccountABI, WebAuthnValidatorABI } from '../utils/abis';
 import {
   registerPasskey,
   loadPasskeyCredential,
@@ -13,6 +13,8 @@ import {
 } from '../utils/webauthn';
 import { getDynamicGasFees, estimateUserOperationGas } from '../utils/bundler';
 import { packUserOp, toHex, shortenAddress, buildAndSendAccountOp, encodeERC7579Batch, encodeERC7579Single, getNonceForValidator, getPrevValidator } from '../utils/helpers';
+import { getEntryPointNonce } from '../utils/backendApi';
+import { computeUserOpHash } from '../utils/userOpHash';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
 
@@ -59,12 +61,12 @@ import { ActionTag } from '../constants/actionTags';
  // Check for key mismatch whenever module status or credential changes
  // ─────────────────────────────────────────────────────────────────
  const checkMismatch = async () => {
-   if (!isInstalled || !validatorAddr || !smartAccountAddress || !provider) {
+   if (!isInstalled || !validatorAddr || !smartAccountAddress || !chainId) {
      setKeyMismatch(false);
      return;
    }
    try {
-     const result = await verifyPublicKeyMatch(smartAccountAddress, validatorAddr, provider);
+     const result = await verifyPublicKeyMatch(smartAccountAddress, validatorAddr, chainId);
      // Mismatch: module is installed but local credential doesn't match on-chain key
      setKeyMismatch(!result.match);
    } catch {
@@ -144,7 +146,7 @@ import { ActionTag } from '../constants/actionTags';
     setInstalling(true);
     setGlobalLoading(true, 'Uninstalling WebAuthn Validator Module...');
     try {
-      const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
+      const prev = await getPrevValidator(smartAccountAddress, validatorAddr, chainId);
       const disableData = "0x";
       const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes"], [prev, disableData]);
 
@@ -182,7 +184,7 @@ import { ActionTag } from '../constants/actionTags';
     setGlobalLoading(true, 'Replacing WebAuthn Key (Uninstall + Reinstall)...');
     try {
       const { qx, qy } = savedCredential.publicKey;
-      const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
+      const prev = await getPrevValidator(smartAccountAddress, validatorAddr, chainId);
       const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(
         ["address", "bytes"], [prev, "0x"]
       );
@@ -223,7 +225,7 @@ import { ActionTag } from '../constants/actionTags';
  // STEP 3 — Send UserOp signed by passkey (biometric — no MetaMask)
  // ─────────────────────────────────────────────────────────────────
  const handleSendWithPasskey = async () => {
-   if (!smartAccountAddress || !provider) {
+   if (!smartAccountAddress || !chainId) {
      toast.error('Connect a smart account first.');
      return;
    }
@@ -242,7 +244,7 @@ import { ActionTag } from '../constants/actionTags';
 
    // ── CRITICAL: Verify on-chain key matches local passkey before building UserOp ──
    try {
-     const keyCheck = await verifyPublicKeyMatch(smartAccountAddress, validatorAddr, provider);
+     const keyCheck = await verifyPublicKeyMatch(smartAccountAddress, validatorAddr, chainId);
      if (!keyCheck.match) {
        console.error('[WebAuthn] Public key mismatch!', { onChain: keyCheck.onChain, local: keyCheck.local });
        toast.error(
@@ -260,7 +262,6 @@ import { ActionTag } from '../constants/actionTags';
    setGlobalLoading(true, 'Waiting for biometric sign...');
 
    try {
-     const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, provider);
      // Build callData using ERC-7579 format
      const value = ethers.parseEther(execValue || '0');
      const callData = encodeERC7579Single(execTarget, value, execData || '0x');
@@ -270,7 +271,7 @@ import { ActionTag } from '../constants/actionTags';
      const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, chainId);
 
      const BUNDLER_URL = env.BUNDLER_URL;
-     const nonce = await entryPoint.getNonce(smartAccountAddress, getNonceForValidator(validatorAddr));
+     const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: getNonceForValidator(validatorAddr) });
 
      const unpackedUserOp = {
        sender: smartAccountAddress,
@@ -319,7 +320,7 @@ import { ActionTag } from '../constants/actionTags';
      const packedOp = packUserOp(unpackedUserOp);
 
      // Get hash → sign with passkey (triggers biometric)
-     const userOpHash = await entryPoint.getUserOpHash(packedOp);
+     const userOpHash = computeUserOpHash(packedOp, env.ENTRY_POINT, chainId);
 
      setGlobalLoading(true, 'Biometric authentication prompt...');
      const rawSignature = await signUserOpWithPasskey(

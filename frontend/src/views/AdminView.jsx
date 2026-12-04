@@ -30,6 +30,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { MultisigABI, ERC20PaymasterABI, StakeableABI } from '../utils/abis';
+import { getMultisigState, getMultisigTransactionHash } from '../utils/backendApi';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { useToast } from '../context/ToastContext';
 
@@ -81,7 +82,7 @@ const toContractForm = (contracts = {}, fields = CONTRACT_FIELDS) => (
 );
 
 export default function AdminView() {
-  const { eoaAddress, env } = useAppContext();
+  const { eoaAddress, env, chainId } = useAppContext();
   const toast = useToast();
 
   const [adminMode, setAdminMode] = useState('protocol');
@@ -118,17 +119,15 @@ export default function AdminView() {
   useEffect(() => {
     const fetchOwners = async () => {
       try {
-        if (!window.ethereum || !MULTISIG_ADDRESS) return;
-        const ethersProvider = new ethers.BrowserProvider(window.ethereum);
-        const multisig = new ethers.Contract(MULTISIG_ADDRESS, MultisigABI, ethersProvider);
-        const owners = await multisig.getOwners();
-        setOwnersList(owners);
+        if (!MULTISIG_ADDRESS || !chainId) return;
+        const state = await getMultisigState({ chainId });
+        setOwnersList(state?.owners || []);
       } catch (error) {
         console.error("Error fetching owners:", error);
       }
     };
     fetchOwners();
-  }, [MULTISIG_ADDRESS]);
+  }, [MULTISIG_ADDRESS, chainId]);
 
   useEffect(() => {
     if (targetType === 'paymaster') {
@@ -305,11 +304,9 @@ export default function AdminView() {
 
   const calculateTxHash = async () => {
     try {
-      if (!window.ethereum) return;
-      const ethersProvider = new ethers.BrowserProvider(window.ethereum);
-
-      const multisig = new ethers.Contract(MULTISIG_ADDRESS, MultisigABI, ethersProvider);
-      const currentNonce = await multisig.nonce();
+      if (!chainId) return;
+      const msState = await getMultisigState({ chainId });
+      const currentNonce = BigInt(msState?.nonce || 0);
       setNonce(currentNonce.toString());
 
       let data = "0x";
@@ -362,17 +359,13 @@ export default function AdminView() {
       setEncodedData(data);
       setCurrentTxValue(val);
 
-      const hash = await multisig.getTransactionHash(
-        targetAddress,
-        val,
-        data,
-        0,
-        currentNonce
-      );
+      const hash = await getMultisigTransactionHash({
+        chainId, to: targetAddress, value: val, data, operation: 0, nonce: currentNonce,
+      });
       setTxHash(hash);
 
-      const hasApproved = await multisig.approvedHashes(eoaAddress, hash);
-      setIsApproved(hasApproved);
+      const hashState = await getMultisigState({ chainId, txHash: hash });
+      setIsApproved((hashState?.approvedOwners || []).some((o) => o.toLowerCase() === String(eoaAddress).toLowerCase()));
     } catch (error) {
       console.error("Error calculating hash:", error);
     }
@@ -400,17 +393,11 @@ export default function AdminView() {
       const signer = await ethersProvider.getSigner();
       const multisig = new ethers.Contract(MULTISIG_ADDRESS, MultisigABI, signer);
 
-      const owners = await multisig.getOwners();
-      const approvedOwners = [];
+      const msState = await getMultisigState({ chainId, txHash });
+      const approvedOwners = msState?.approvedOwners || [];
+      const threshold = BigInt(msState?.threshold || 0);
 
-      for (const owner of owners) {
-        const hasApp = await multisig.approvedHashes(owner, txHash);
-        if (hasApp) approvedOwners.push(owner);
-      }
-
-      const threshold = await multisig.threshold();
-
-      if (approvedOwners.length < threshold) {
+      if (BigInt(approvedOwners.length) < threshold) {
         toast.info(`Not enough approvals yet. Found ${approvedOwners.length}; ${threshold} are required.`);
         return;
       }

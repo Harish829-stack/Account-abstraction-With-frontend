@@ -1,11 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { ethers } from "ethers";
-import { IEntryPointABI, SmartAccountABI, ERC20_ABI, K1ValidatorABI, MultisigABI } from "../utils/abis";
+import { SmartAccountABI, K1ValidatorABI } from "../utils/abis";
 import { useToast } from "./ToastContext";
 import { getInstalledModules, predictSmartAccountAddress } from "../utils/helpers";
 import {
   getAccountHistory,
   getAccountOverview,
+  getOwnerBalances,
+  getPaymasterState,
   getEventStreamUrl,
   getUserOperation,
   saveUserOperation,
@@ -18,12 +20,12 @@ import {
   getChainContracts,
   getDefaultChainId,
   getNativeCurrency,
-  getReadRpcUrl,
   SHARED_CONTRACTS,
 } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { authenticatedFetch, configureWalletAuth, clearWalletAuth } from "../utils/auth";
 import { connectEventStream } from "../utils/eventStream";
+import { getAaveUsdc, getFinancialPortfolio, getMarketPrices, invalidateForPush } from "../utils/backendApi";
 import { ActionTag, expandActionTags, labelToActionTag, normalizeActionTags } from "../constants/actionTags";
 import { readStoredJson, readStoredString, removeStoredValue, StorageKey, subscribeToStorage, writeStoredJson, writeStoredString } from "../utils/storage";
 
@@ -197,8 +199,7 @@ export const AppProvider = ({ children }) => {
         return;
       }
       try {
-        const network = await provider.getNetwork();
-        const activeChainId = Number(network.chainId);
+        const activeChainId = Number(chainIdRef.current || expectedChainId);
         if (activeChainId !== expectedChainId) {
           if (active) {
             setSmartAccountAddress(null);
@@ -208,7 +209,7 @@ export const AppProvider = ({ children }) => {
           return;
         }
         // Official Nexus 1.3.3 factory (canonical address on every chain)
-        const predicted = await predictSmartAccountAddress(eoaAddress, provider);
+        const predicted = await predictSmartAccountAddress(eoaAddress, activeChainId);
         if (!active || !predicted) return;
 
         setSmartAccountAddress(predicted);
@@ -220,9 +221,10 @@ export const AppProvider = ({ children }) => {
           setSmartAccountStatus("checking");
         }
 
-        // Check if deployed
-        const code = await provider.getCode(predicted);
-        if (code !== "0x") {
+        // Deployed status comes from the backend ledger (kept fresh by webhooks and the scheduler).
+        const overview = await getAccountOverview({ smartAccountAddress: predicted, chainId: activeChainId });
+        if (!active) return;
+        if (overview?.ledger?.isDeployed) {
           setIsSmartAccountDeployed(true);
           if (!cachedAgentReady) setSmartAccountStatus("deployed");
         } else {
@@ -235,7 +237,7 @@ export const AppProvider = ({ children }) => {
     };
     predictAndCheck();
     return () => { active = false; };
-  }, [eoaAddress, provider, expectedChainId]);
+  }, [eoaAddress, provider, expectedChainId, chainId]);
 
   const [saETHBalance, setSaETHBalance] = useState("0");
   const [saUSDCBalance, setSaUSDCBalance] = useState("0");
@@ -263,7 +265,6 @@ export const AppProvider = ({ children }) => {
   const refreshLightDataRef = useRef(null);
   const lastRefreshAllAtRef = useRef(0);
   // Prevents event-driven refreshes from firing more than once per 30s
-  const tokenMetaCacheRef = useRef(new Map());
   const sharedDataInFlightRef = useRef(new Map());
   const [sharedDataCache, setSharedDataCache] = useState(() => readPersistedSharedDataCache());
   const sharedDataCacheRef = useRef(sharedDataCache);
@@ -304,51 +305,6 @@ export const AppProvider = ({ children }) => {
 
   const [recentOps, setRecentOps] = useState([]);
   const [loadingOps, setLoadingOps] = useState(false);
-
-  const createReadProvider = async (browserProvider, targetChainId) => {
-    const readRpcUrl = getReadRpcUrl(targetChainId);
-    const chain = getChainConfig(targetChainId);
-    if (!readRpcUrl || !chain) return browserProvider;
-
-    const networkInfo = { chainId: chain.chainId, name: chain.name };
-    const rpcProvider = readRpcUrl.startsWith('wss://')
-      ? new ethers.WebSocketProvider(readRpcUrl, networkInfo)
-      : new ethers.JsonRpcProvider(readRpcUrl, networkInfo, { staticNetwork: true, batchMaxCount: 1 });
-
-    try {
-      await Promise.race([
-        rpcProvider.getBlockNumber(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Read RPC health check timed out")), 2500))
-      ]);
-      return rpcProvider;
-    } catch (error) {
-      console.warn("Configured read RPC unavailable; falling back to wallet provider:", error);
-      rpcProvider.destroy?.();
-      return browserProvider;
-    }
-  };
-
-  const getTokenMetadata = async (tokenAddress, _provider, fallback = { symbol: "USDC", decimals: 6 }) => {
-    if (!tokenAddress || !_provider) return fallback;
-    const key = `${chainIdRef.current || chainId || "unknown"}:${tokenAddress.toLowerCase()}`;
-    const cached = tokenMetaCacheRef.current.get(key);
-    if (cached) return cached;
-
-    try {
-      const token = new ethers.Contract(tokenAddress, ERC20_ABI, _provider);
-      const [symbol, decimals] = await Promise.all([
-        token.symbol(),
-        token.decimals(),
-      ]);
-      const meta = { symbol, decimals: Number(decimals) };
-      tokenMetaCacheRef.current.set(key, meta);
-      return meta;
-    } catch (error) {
-      console.warn("Failed to fetch token metadata, using fallback:", error);
-      tokenMetaCacheRef.current.set(key, fallback);
-      return fallback;
-    }
-  };
 
   const getAccountDataKey = useCallback((address = smartAccountAddress, targetChainId = chainId) => {
     if (!address || !targetChainId) return null;
@@ -429,39 +385,23 @@ export const AppProvider = ({ children }) => {
   const refreshFinancialPortfolio = useCallback(async ({ force = false } = {}) => {
     const key = getAccountDataKey();
     if (!key || !smartAccountAddress) return null;
-    return readCachedData("portfolio", key, async () => {
-      const response = await authenticatedFetch(`${FINANCIAL_API}/api/financial/portfolio/${chainId}/${smartAccountAddress}`);
-      if (!response.ok) throw new Error(`Portfolio request failed with ${response.status}`);
-      return response.json();
-    }, { force });
+    return readCachedData("portfolio", key, () => getFinancialPortfolio({ chainId, smartAccountAddress, force }), { force });
   }, [chainId, smartAccountAddress, getAccountDataKey, readCachedData]);
 
   const refreshMarketPrices = useCallback(async ({ force = false } = {}) => {
     const key = getChainDataKey();
     if (!key || !chainId) return null;
-    return readCachedData("prices", key, async () => {
-      const response = await authenticatedFetch(`${FINANCIAL_API}/api/financial/market/prices?chainId=${chainId}`);
-      if (!response.ok) throw new Error(`Price request failed with ${response.status}`);
-      const payload = await response.json();
-      return payload.prices;
-    }, { force });
+    return readCachedData("prices", key, () => getMarketPrices({ chainId, force }), { force });
   }, [chainId, getChainDataKey, readCachedData]);
 
   const refreshAaveData = useCallback(async ({ force = false } = {}) => {
     const key = getAccountDataKey();
     if (!key || !chainId) return null;
     return readCachedData("aave", key, async () => {
-      const aaveUrl = smartAccountAddress 
-        ? `${FINANCIAL_API}/api/financial/aave/${chainId}/usdc/${smartAccountAddress}`
-        : `${FINANCIAL_API}/api/financial/aave/${chainId}/usdc`;
-        
-      const response = await authenticatedFetch(aaveUrl);
-      if (!response.ok) throw new Error(`Aave request failed with ${response.status}`);
-      const data = await response.json();
+      const data = await getAaveUsdc({ chainId, smartAccountAddress, force });
       if (data.error) throw new Error(data.error);
       
-      const market = data.market || data;
-      market.supplyCap = "12000000000";
+      const market = { ...(data.market || data), supplyCap: "12000000000" };
       
       const position = data.position || { earnings: "0", principal: "0", totalBalance: "0" };
 
@@ -580,43 +520,18 @@ export const AppProvider = ({ children }) => {
     });
   };
 
-  const loadEOABalances = async (address, _provider = provider, { includeOwnership = false } = {}) => {
-    if (!address || !_provider) return;
+  // _provider is kept for call-site compatibility; reads go through the backend.
+  // eslint-disable-next-line no-unused-vars
+  const loadEOABalances = async (address, _provider = provider, { includeOwnership = false, force = false } = {}) => {
+    if (!address) return;
     try {
       const activeChainId = chainIdRef.current || chainId || currentChain?.chainId;
-      const contracts = getChainContracts(activeChainId);
-
-      const ethBal = await _provider.getBalance(address);
-      setEoaETHBalance(ethBal.toString());
-
-      const usdcAddress = contracts.usdcToken;
-      if (usdcAddress) {
-        try {
-          const usdc = new ethers.Contract(usdcAddress, ERC20_ABI, _provider);
-          const usdcBal = await usdc.balanceOf(address);
-          setEoaUSDCBalance(usdcBal.toString());
-        } catch (e) {
-          console.warn("Failed to fetch EOA USDC balance:", e);
-          setEoaUSDCBalance("0");
-        }
-      }
-
-
-
-      // Check Multisig Ownership
-      const multisigProxy = contracts.multisigProxy;
-      if (includeOwnership && multisigProxy) {
-        try {
-          const multisig = new ethers.Contract(multisigProxy, MultisigABI, _provider);
-          const owners = await multisig.getOwners();
-          const isOwner = owners.some(o => o.toLowerCase() === address.toLowerCase());
-          setIsMultisigOwner(isOwner);
-        } catch {
-          setIsMultisigOwner(false);
-        }
-      } else if (includeOwnership) {
-        setIsMultisigOwner(false);
-      }
+      if (!activeChainId) return;
+      const owner = await getOwnerBalances({ chainId: activeChainId, ownerAddress: address, force });
+      if (!owner) return;
+      setEoaETHBalance(owner.ethWei ?? "0");
+      setEoaUSDCBalance(owner.usdcWei ?? "0");
+      if (includeOwnership) setIsMultisigOwner(Boolean(owner.isMultisigOwner));
     } catch (err) {
       console.error("Error loading EOA balances:", err);
     }
@@ -657,8 +572,10 @@ export const AppProvider = ({ children }) => {
    * Fetches installed modules via getValidatorsPaginated and updates installedModules state.
    * Call this once on smart account connect and after any installModule / uninstallModule op.
    */
+  // _provider is kept for call-site compatibility; reads go through the backend.
+  // eslint-disable-next-line no-unused-vars
   const refreshInstalledModules = useCallback(async (saAddress = smartAccountAddress, _provider = provider, _env = null, options = {}) => {
-    if (!saAddress || !_provider) return;
+    if (!saAddress) return;
     const now = Date.now();
     const cooldownMs = options.force ? 0 : 15000;
     if (moduleRefreshInFlightRef.current) {
@@ -674,7 +591,8 @@ export const AppProvider = ({ children }) => {
         SOCIAL_RECOVERY_VALIDATOR: SHARED_CONTRACTS.SOCIAL_RECOVERY_VALIDATOR,
         WEBAUTHN_VALIDATOR:        SHARED_CONTRACTS.WEBAUTHN_VALIDATOR,
       };
-      const modules = await getInstalledModules(saAddress, _provider, envConfig);
+      const activeChainIdForModules = chainIdRef.current || chainId || currentChain?.chainId;
+      const modules = await getInstalledModules(saAddress, activeChainIdForModules, envConfig, { force: Boolean(options.force) });
       setInstalledModules(modules);
       const activeChainId = chainIdRef.current || chainId || currentChain?.chainId;
       persistAgentReady(activeChainId, saAddress, modules.hasSessionKey);
@@ -736,42 +654,25 @@ export const AppProvider = ({ children }) => {
   }, [smartAccountAddress, chainId, provider, refreshInstalledModules]);
 
   // Re-fetch Paymaster details
-  const loadPaymasterDetails = async (pmAddress, _provider = provider, { includeEntryPointInfo = true } = {}) => {
-    if (!pmAddress || !_provider) return;
+  // _provider is kept for call-site compatibility; reads go through the backend.
+  // eslint-disable-next-line no-unused-vars
+  const loadPaymasterDetails = async (pmAddress, _provider = provider, { includeEntryPointInfo = true, force = false } = {}) => {
+    if (!pmAddress) return;
     try {
-      const entryPoint = new ethers.Contract(SHARED_CONTRACTS.ENTRY_POINT, IEntryPointABI, _provider);
-      const usdcAddress = getUsdcAddress();
-      const tokenContract = new ethers.Contract(usdcAddress, ERC20_ABI, _provider);
-
+      const activeChainId = chainIdRef.current || chainId || currentChain?.chainId;
+      if (!activeChainId) return;
+      const pm = await getPaymasterState({ chainId: activeChainId, force });
+      if (!pm || pm.configured === false) return;
       if (includeEntryPointInfo) {
-        try {
-          const info = await entryPoint.getDepositInfo(pmAddress);
-          setPmDeposit(info.deposit.toString());
-          setPmStake(info.stake.toString());
-          setPmUnstakeDelay(info.unstakeDelaySec.toString());
-        } catch {
-          const deposit = await entryPoint.balanceOf(pmAddress);
-          setPmDeposit(deposit.toString());
-          setPmStake("0");
-          setPmUnstakeDelay("0");
-        }
+        setPmDeposit(pm.depositWei ?? "0");
+        setPmStake(pm.stakeWei ?? "0");
+        setPmUnstakeDelay(pm.unstakeDelaySec ?? "0");
       }
-
-      const ethBal = await _provider.getBalance(pmAddress);
-      setPmEthBalance(ethBal.toString());
-
-      try {
-        const meta = await getTokenMetadata(usdcAddress, _provider);
-        setPmTokenSymbol(meta.symbol);
-        setPmTokenDecimals(meta.decimals);
-        const tokenBal = await tokenContract.balanceOf(pmAddress);
-        setPmUsdcBalance(ethers.formatUnits(tokenBal, meta.decimals));
-      } catch {
-        setPmTokenSymbol("USDC");
-        setPmTokenDecimals(6);
-        const tokenBal = await tokenContract.balanceOf(pmAddress);
-        setPmUsdcBalance(ethers.formatUnits(tokenBal, 6));
-      }
+      setPmEthBalance(pm.ethBalanceWei ?? "0");
+      const decimals = Number(pm.tokenDecimals ?? 6);
+      setPmTokenSymbol(pm.tokenSymbol || "USDC");
+      setPmTokenDecimals(decimals);
+      setPmUsdcBalance(ethers.formatUnits(BigInt(pm.tokenBalanceRaw ?? "0"), decimals));
     } catch (err) {
       console.error("Error loading PM details:", err);
     }
@@ -881,6 +782,9 @@ export const AppProvider = ({ children }) => {
       const needs = new Set(pending);
       pending.clear();
       const actions = pushActionsRef.current;
+      // Mark what the backend says changed as stale; every read below is then one shared request, and anything the
+      // push did not touch keeps being served from the cache.
+      invalidateForPush({ chainId, smartAccountAddress, scopes: [...needs] });
       const jobs = [];
       if (needs.has('account') || needs.has('all')) {
         actions.markSharedDataStale(['portfolio', 'aave', 'paymasterAllowance']);
@@ -1110,9 +1014,7 @@ export const AppProvider = ({ children }) => {
       const network = await browserProvider.getNetwork();
       const currentChainId = Number(network.chainId);
 
-      const readProvider = await createReadProvider(browserProvider, currentChainId);
-
-      setProvider(readProvider);
+      setProvider(browserProvider);
       setChainId(currentChainId);
 
       const _signer = await browserProvider.getSigner();
@@ -1236,9 +1138,7 @@ export const AppProvider = ({ children }) => {
             const network = await browserProvider.getNetwork();
             const currentChainId = Number(network.chainId);
 
-            const readProvider = await createReadProvider(browserProvider, currentChainId);
-
-            setProvider(readProvider);
+            setProvider(browserProvider);
             setChainId(currentChainId);
 
             const _signer = await browserProvider.getSigner();

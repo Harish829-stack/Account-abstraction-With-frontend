@@ -1,15 +1,17 @@
 import { ethers } from 'ethers';
 import { sendUserOperation, estimateUserOperationGas, getDynamicGasFees } from './bundler';
-import { computeAccountAddress, getFactoryArgs, nonceKeyForValidator, SMART_SESSIONS } from './nexus';
+import { getFactoryArgs, nonceKeyForValidator, SMART_SESSIONS } from './nexus';
+import { getAccountChainState, getEntryPointNonce, getMarketPrices, getPredictedAccountAddress } from './backendApi';
+import { computeUserOpHash } from './userOpHash';
 
 /** Factory salt index of the user's account (one Nexus 1.3.3 account per owner). */
 export const DEFAULT_ACCOUNT_INDEX = 1n;
 
 /** Counterfactual address of the owner's Nexus 1.3.3 account (official factory). */
-export async function predictSmartAccountAddress(eoaAddress, provider) {
-  if (!eoaAddress || !provider) return null;
+export async function predictSmartAccountAddress(eoaAddress, chainId) {
+  if (!eoaAddress || !chainId) return null;
   try {
-    return await computeAccountAddress(provider, eoaAddress, DEFAULT_ACCOUNT_INDEX);
+    return await getPredictedAccountAddress({ ownerAddress: eoaAddress, chainId });
   } catch (err) {
     console.error("Failed to predict smart account address:", err);
     return null;
@@ -20,19 +22,15 @@ export function toHex(value) {
   return "0x" + BigInt(value).toString(16);
 }
 
-export async function getEthPriceInUsd(provider, priceFeedAddress) {
+export async function getEthPriceInUsd(chainId) {
   try {
-    if (!provider || !priceFeedAddress) return 3300;
-    const priceFeed = new ethers.Contract(
-      priceFeedAddress,
-      ["function latestRoundData() external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)"],
-      provider
-    );
-    const data = await priceFeed.latestRoundData();
-    const price = Number(data.answer) / 100000000;
+    if (!chainId) return 3300;
+    // The backend keeps the Chainlink price in its database; the browser never reads the feed.
+    const prices = await getMarketPrices({ chainId });
+    const price = Number(prices?.ETH_USD?.priceUsd);
     return price > 0 ? price : 3300;
   } catch (e) {
-    console.warn("Failed to fetch price from Chainlink feed, using fallback 3300:", e);
+    console.warn("Failed to fetch the ETH price from the backend, using fallback 3300:", e);
     return 3300;
   }
 }
@@ -142,19 +140,12 @@ export async function buildAndSendAccountOp(
   chainId,
   initCodeObj = null
 ) {
-    const entryPoint = new ethers.Contract(
-      entryPointAddress, 
-      [
-        "function getNonce(address sender, uint192 key) view returns (uint256)", 
-        "function getUserOpHash(tuple(address sender, uint256 nonce, bytes initCode, bytes callData, bytes32 accountGasLimits, uint256 preVerificationGas, bytes32 gasFees, bytes paymasterAndData, bytes signature)) view returns (bytes32)"
-      ], 
-      provider
-    );
-    
+    // `provider` is kept for existing callers. The nonce comes from the backend and the userOp hash is computed
+    // locally, so this flow makes no RPC reads from the browser.
     let nonce;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        nonce = await entryPoint.getNonce(smartAccountAddress, getNonceForValidator(validatorAddress));
+        nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: getNonceForValidator(validatorAddress) });
         break;
       } catch (e) {
         if (attempt === 2) throw e;
@@ -204,7 +195,7 @@ export async function buildAndSendAccountOp(
     }
 
     const packedOp = packUserOp(rpcUserOp);
-    const userOpHash = await entryPoint.getUserOpHash(packedOp);
+    const userOpHash = computeUserOpHash(packedOp, entryPointAddress, chainId);
 
     const rawSig = await signer.signMessage(ethers.getBytes(userOpHash));
     rpcUserOp.signature = rawSig;
@@ -213,21 +204,20 @@ export async function buildAndSendAccountOp(
     return opHash;
 }
 
-export async function getPrevValidator(accountAddr, targetValidator, provider) {
+export async function getPrevValidator(accountAddr, targetValidator, chainId) {
+    const SENTINEL = "0x0000000000000000000000000000000000000001";
     try {
-        const abi = ["function getValidatorsPaginated(address cursor, uint256 size) view returns (address[] memory array, address next)"];
-        const account = new ethers.Contract(accountAddr, abi, provider);
-        const res = await account.getValidatorsPaginated("0x0000000000000000000000000000000000000001", 100);
-        const validators = res[0];
-        let prev = "0x0000000000000000000000000000000000000001";
-        for (let v of validators) {
+        const state = await getAccountChainState({ smartAccountAddress: accountAddr, chainId, force: true });
+        if (!state?.modules?.ok) return SENTINEL;
+        let prev = SENTINEL;
+        for (const v of state.modules.rawValidators) {
             if (v.toLowerCase() === targetValidator.toLowerCase()) return prev;
             prev = v;
         }
         return prev;
-    } catch(e) {
+    } catch (e) {
         console.warn("Failed to get prev validator, defaulting to SENTINEL", e);
-        return "0x0000000000000000000000000000000000000001";
+        return SENTINEL;
     }
 }
 
@@ -239,30 +229,15 @@ export async function getPrevValidator(accountAddr, targetValidator, provider) {
  * Returns an object: { hasSessionKey, hasSocialRecovery, hasWebAuthn, rawValidators }
  * Store this in AppContext so all views read from it without individual isModuleInstalled() calls.
  */
-export async function getInstalledModules(smartAccountAddress, provider, env) {
-    const SENTINEL = "0x0000000000000000000000000000000000000001";
-    const abi = ["function getValidatorsPaginated(address cursor, uint256 size) view returns (address[] memory array, address next)"];
-    const account = new ethers.Contract(smartAccountAddress, abi, provider);
-
-    let allValidators = [];
-    let cursor = SENTINEL;
-    const PAGE_SIZE = 10;
-
-    try {
-        while (true) {
-            const [page, next] = await account.getValidatorsPaginated(cursor, PAGE_SIZE);
-            allValidators.push(...page);
-            // When next == SENTINEL we have fetched every page
-            if (next.toLowerCase() === SENTINEL.toLowerCase()) break;
-            cursor = next;
-        }
-    } catch (e) {
-        console.warn("getValidatorsPaginated failed:", e);
-        throw e;
+export async function getInstalledModules(smartAccountAddress, chainId, env, { force = false } = {}) {
+    // The backend reads the account's validator list (one batched call, cached for a few seconds).
+    const state = await getAccountChainState({ smartAccountAddress, chainId, force });
+    if (!state?.modules?.ok) {
+        // No code yet (account not deployed) or the read failed: callers keep what they had.
+        throw new Error("Installed modules are not available yet");
     }
-
+    const allValidators = state.modules.rawValidators;
     const lower = (addr) => (addr || "").toLowerCase();
-
     const has = (addr) => Boolean(addr) && allValidators.some(v => lower(v) === lower(addr));
     return {
         // Agents run on the canonical SmartSessions module (Nexus 1.3.3).

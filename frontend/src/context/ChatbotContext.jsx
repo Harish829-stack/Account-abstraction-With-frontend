@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import axios from "../utils/auth";
 import { useAppContext } from "./AppContext";
 import { getDefaultChainId } from "../config/chains";
+import { getAgentStatus, getChatHistory } from "../utils/backendApi";
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { groupAssistants, isAssistantMember } from "../utils/assistants";
 import { readStoredJson, StorageKey, subscribeToStorage, writeStoredJson } from "../utils/storage";
@@ -124,9 +125,9 @@ export const ChatbotProvider = ({ children }) => {
         hydratedRef.current.add(hydrateKey);
         let cancelled = false;
         const activeChainId = chainId ? chainId.toString() : String(getDefaultChainId());
-        axios.get(`${CHATBOT_API_URL}/api/chat/history/${smartAccountAddress}?chainId=${activeChainId}&agentAddress=${activeKey}`)
-            .then((res) => {
-                const turns = Array.isArray(res.data?.turns) ? res.data.turns : [];
+        getChatHistory({ chainId: activeChainId, smartAccountAddress, agentAddress: activeKey })
+            .then((data) => {
+                const turns = Array.isArray(data?.turns) ? data.turns : [];
                 if (cancelled || turns.length === 0) return;
                 const restored = turns.map((turn) => ({
                     role: turn.role === "user" ? "user" : "agent",
@@ -178,14 +179,14 @@ export const ChatbotProvider = ({ children }) => {
         }
         try {
             const activeChainId = chainId ? chainId.toString() : String(getDefaultChainId());
-            const res = await axios.get(`${CHATBOT_API_URL}/api/agent/status/${smartAccountAddress}?chainId=${activeChainId}`);
-            const allAgents = Array.isArray(res.data.agents)
-                ? res.data.agents
-                : res.data.configured
+            const data = await getAgentStatus({ chainId: activeChainId, smartAccountAddress });
+            const allAgents = Array.isArray(data.agents)
+                ? data.agents
+                : data.configured
                     ? [{
-                        agentAddress: res.data.agentAddress,
-                        scope: res.data.scope,
-                        maxAmount: res.data.maxAmount,
+                        agentAddress: data.agentAddress,
+                        scope: data.scope,
+                        maxAmount: data.maxAmount,
                         authorized: true
                     }]
                     : [];

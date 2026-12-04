@@ -20,10 +20,9 @@ import {
   applyBufferedGasEstimate,
   getUserOpReceipt,
 } from "../utils/bundler";
-import {
-  IEntryPointABI,
-  SmartAccountABI,
-} from "../utils/abis";
+import { SmartAccountABI } from "../utils/abis";
+import { getSwapQuote, getAccountChainState, getEntryPointNonce } from "../utils/backendApi";
+import { computeUserOpHash } from "../utils/userOpHash";
 import { getDefaultChainName, getSupportedChains } from "../config/chains";
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { ActionTag } from "../constants/actionTags";
@@ -109,53 +108,31 @@ function ConnectedDashboard() {
 
   // Refs so fetchQuote closure always has the latest values without making
   // provider/ethPrice reactive dependencies (which caused the 429 storm).
-  const providerRef = useRef(provider);
-  useEffect(() => { providerRef.current = provider; }, [provider]);
   const ethPriceRef = useRef(ethPrice);
   useEffect(() => { ethPriceRef.current = ethPrice; }, [ethPrice]);
 
   useEffect(() => {
     const loadPrice = async () => {
-      const price = await getEthPriceInUsd(provider, env.PRICE_FEED);
+      const price = await getEthPriceInUsd(chainId);
       setEthPrice(price);
     };
     // Load once on mount; re-runs only if provider identity changes (wallet connect/switch)
-    if (provider) loadPrice();
+    if (chainId) loadPrice();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider]);
+  }, [chainId]);
 
   useEffect(() => {
     const fetchQuote = async () => {
-      const _provider = providerRef.current;
       const _ethPrice = ethPriceRef.current;
-      if (!_provider || !swapAmount || parseFloat(swapAmount) <= 0) {
+      if (!chainId || !swapAmount || parseFloat(swapAmount) <= 0) {
         setEstimatedUsdcOutput("0.00");
         return;
       }
       setIsEstimatingOutput(true);
       try {
-        if (!uniswapQuoter || !wethToken || !env.USDC_TOKEN) {
-          throw new Error(
-            "Swap quote addresses are missing from chain config.",
-          );
-        }
-        const quoter = new ethers.Contract(
-          uniswapQuoter,
-          [
-            "function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96)) external returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)",
-          ],
-          _provider,
-        );
-        const amountIn = ethers.parseEther(swapAmount);
-        const params = {
-          tokenIn: wethToken,
-          tokenOut: env.USDC_TOKEN,
-          amountIn: amountIn,
-          fee: 3000,
-          sqrtPriceLimitX96: 0,
-        };
-        const result = await quoter.quoteExactInputSingle.staticCall(params);
-        setEstimatedUsdcOutput(ethers.formatUnits(result.amountOut, 6));
+        const out = await getSwapQuote({ chainId, amountInWei: ethers.parseEther(swapAmount).toString() });
+        if (out == null) throw new Error("No quote available.");
+        setEstimatedUsdcOutput(ethers.formatUnits(BigInt(out), 6));
       } catch {
         const rawOutput = parseFloat(swapAmount) * _ethPrice;
         setEstimatedUsdcOutput(
@@ -237,8 +214,8 @@ function ConnectedDashboard() {
       const accountIface = new ethers.Interface(SmartAccountABI);
       let alreadyInstalled = false;
       if (isSmartAccountDeployed) {
-        const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-        alreadyInstalled = await account.isModuleInstalled(1, SMART_SESSIONS, "0x");
+        const state = await getAccountChainState({ smartAccountAddress, chainId, force: true });
+        alreadyInstalled = Boolean(state?.modules?.ok && state.modules.rawValidators.some((v) => v.toLowerCase() === SMART_SESSIONS.toLowerCase()));
       }
       if (alreadyInstalled) {
         setCurrentView("chatbot");
@@ -346,12 +323,7 @@ function ConnectedDashboard() {
 
       const callData = encodeERC7579Single(uniswapRouter, amtIn, innerCallData);
 
-      const entryPoint = new ethers.Contract(
-        env.ENTRY_POINT,
-        IEntryPointABI,
-        provider,
-      );
-      const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
+      const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: 0 });
       const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(
         provider,
         chainId,
@@ -392,7 +364,7 @@ function ConnectedDashboard() {
         userOp.paymasterData = selectedGasToken;
       }
 
-      const hash = await entryPoint.getUserOpHash(packUserOp(userOp));
+      const hash = computeUserOpHash(packUserOp(userOp), env.ENTRY_POINT, chainId);
       userOp.signature = await signer.signMessage(ethers.getBytes(hash));
 
       toast.info(`Sending UserOp to swap ${nativeToken} for USDC...`);

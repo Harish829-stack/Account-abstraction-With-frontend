@@ -47,12 +47,6 @@ export function getFactoryArgs(owner, index = 0n) {
   return { factory: NEXUS.FACTORY, factoryData: factoryIface.encodeFunctionData("createAccount", [getAccountInitData(owner), accountSalt(index)]) };
 }
 
-export async function computeAccountAddress(provider, owner, index = 0n) {
-  const data = factoryIface.encodeFunctionData("computeAccountAddress", [getAccountInitData(owner), accountSalt(index)]);
-  const out = await provider.call({ to: NEXUS.FACTORY, data });
-  return ethers.getAddress(factoryIface.decodeFunctionResult("computeAccountAddress", out)[0]);
-}
-
 /**
  * Nonce key for a validator: [3 bytes batch][1 byte mode = 0x00][20 bytes validator].
  * The owner validator (K1MeeValidator) is the account's DEFAULT validator and is NOT in the

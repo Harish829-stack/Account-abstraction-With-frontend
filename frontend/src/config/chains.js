@@ -212,10 +212,6 @@ export function isSupportedChain(chainId) {
   return getSupportedChainIds().includes(Number(chainId));
 }
 
-export function getReadRpcUrl(chainId) {
-  return getChainConfig(chainId)?.rpcUrl || "";
-}
-
 export function getBundlerUrl(chainId) {
   return getChainConfig(chainId)?.bundlerUrl || "";
 }

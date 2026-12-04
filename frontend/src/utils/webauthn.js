@@ -1,6 +1,9 @@
 import { WebAuthnP256 } from "ox";
 import { ethers } from "ethers";
-import { SmartAccountABI, IEntryPointABI } from "./abis";
+import { SmartAccountABI } from "./abis";
+import { getAccountChainState, getEntryPointNonce } from "./backendApi";
+import { moduleContract } from "./moduleContract";
+import { computeUserOpHash } from "./userOpHash";
 import { getDynamicGasFees } from "./bundler";
 import { encodeERC7579Single, buildAndSendAccountOp } from "./helpers";
 import { nonceKeyForValidator } from "./nexus";
@@ -84,9 +87,9 @@ export async function installWebAuthnValidator(
 
 
 // Helper: check if WebAuthn validator is already installed
-export async function isWebAuthnInstalled(smartAccountAddress, webAuthnValidatorAddr, provider) {
- const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
- return account.isModuleInstalled(1, webAuthnValidatorAddr, "0x");
+export async function isWebAuthnInstalled(smartAccountAddress, webAuthnValidatorAddr, chainId) {
+ const state = await getAccountChainState({ smartAccountAddress, chainId });
+ return Boolean(state?.modules?.ok && state.modules.rawValidators.some((v) => v.toLowerCase() === webAuthnValidatorAddr.toLowerCase()));
 }
 
 
@@ -94,12 +97,12 @@ export async function isWebAuthnInstalled(smartAccountAddress, webAuthnValidator
 // DIAGNOSTIC: Compare on-chain stored public key vs locally saved credential
 // Returns { match, onChain: {qx, qy}, local: {qx, qy} }
 // ─────────────────────────────────────────────────────────────────────────────
-export async function verifyPublicKeyMatch(smartAccountAddress, webAuthnValidatorAddr, provider) {
+export async function verifyPublicKeyMatch(smartAccountAddress, webAuthnValidatorAddr, chainId) {
   const validatorABI = [
     "function pubKeyX(address) view returns (bytes32)",
     "function pubKeyY(address) view returns (bytes32)",
   ];
-  const validator = new ethers.Contract(webAuthnValidatorAddr, validatorABI, provider);
+  const validator = moduleContract(webAuthnValidatorAddr, validatorABI, chainId);
   const [onChainQx, onChainQy] = await Promise.all([
     validator.pubKeyX(smartAccountAddress),
     validator.pubKeyY(smartAccountAddress),
@@ -194,11 +197,10 @@ export async function sendUserOpWithPasskey({
  env,
  provider,
 }) {
- const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, provider);
-
+ const chainId = env.CHAIN_CONFIG?.chainId;
  const BUNDLER_URL = env.BUNDLER_URL;
 
- const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, env.CHAIN_CONFIG?.chainId);
+ const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, chainId);
 
  const accountGasLimits = ethers.concat([
    ethers.zeroPadValue(ethers.toBeHex(0), 16),
@@ -213,7 +215,7 @@ export async function sendUserOpWithPasskey({
 
 
  // Route to the passkey validator (key 0 would be the default K1 owner validator).
- const nonce = await entryPoint.getNonce(smartAccountAddress, nonceKeyForValidator(webAuthnValidatorAddr));
+ const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: nonceKeyForValidator(webAuthnValidatorAddr) });
 
 
  const userOp = {
@@ -230,7 +232,7 @@ export async function sendUserOpWithPasskey({
 
 
  // Get hash → sign with passkey → pack signature
- const userOpHash = await entryPoint.getUserOpHash(userOp);
+ const userOpHash = computeUserOpHash(userOp, env.ENTRY_POINT, chainId);
  userOp.signature = await signUserOpWithPasskey(userOpHash, credentialId, webAuthnValidatorAddr);
 
 

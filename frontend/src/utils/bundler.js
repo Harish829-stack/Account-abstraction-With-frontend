@@ -1,5 +1,6 @@
 import axios from "axios";
 import authenticatedAxios from "./auth";
+import { getNetworkFeeData } from "./backendApi";
 
 /**
  * When GET /config hands out the backend bundler proxy (CONFIG_BUNDLER_VIA_PROXY=true), calls must carry the wallet
@@ -201,14 +202,15 @@ export async function getUserOpReceipt(userOpHash, chainId) {
   }
 }
 
-export async function getDynamicGasFees(provider, chainId) {
+// `_provider` is kept so existing callers do not change; fee data now comes from the backend, not an RPC node.
+export async function getDynamicGasFees(_provider, chainId) {
   const chainConfig = getChainConfig(chainId);
   let maxPriorityFeePerGas = 1500000000n;
   let maxFeePerGas = 5000000000n;
   
   try {
-    // 1. Fetch real-time gas prices directly from the blockchain node
-    const feeData = await provider.getFeeData();
+    // 1. Fee data read by the backend (cached for a few seconds, shared by every user on the chain)
+    const feeData = await getNetworkFeeData({ chainId });
     const chainPriority = feeData.maxPriorityFeePerGas || 1500000000n;
     const chainMaxFee = feeData.maxFeePerGas || (feeData.gasPrice ? feeData.gasPrice * 2n : 5000000000n);
     

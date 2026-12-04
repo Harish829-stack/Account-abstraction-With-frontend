@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { ethers } from 'ethers';
 import { useAppContext } from '../context/AppContext';
 import { useToast } from '../context/ToastContext';
-import { SmartAccountABI, ERC20_ABI, IEntryPointABI } from '../utils/abis';
+import { SmartAccountABI, ERC20_ABI } from '../utils/abis';
 import { sendUserOperation, estimateUserOperationGas, getDynamicGasFees } from '../utils/bundler';
 import { toHex, getEthPriceInUsd, packUserOp, encodeERC7579Batch } from '../utils/helpers';
+import { getEntryPointNonce } from '../utils/backendApi';
+import { computeUserOpHash } from '../utils/userOpHash';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
 import { Layers, Settings, ExternalLink, Plus, Trash2, Send, CheckCircle2, RotateCcw } from 'lucide-react';
@@ -143,8 +145,7 @@ export default function BatchSendView() {
     if (!smartAccountAddress) return;
     setIsEstimating(true);
     try {
-      const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, provider);
-      const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
+      const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: 0 });
 
       const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, chainId);
 
@@ -185,7 +186,7 @@ export default function BatchSendView() {
       const totalGas = BigInt(est.callGasLimit) + BigInt(est.verificationGasLimit) + BigInt(pvg);
       const maxFee = totalGas * BigInt(maxFeePerGas);
       const ethFee = ethers.formatEther(maxFee);
-      const ethPrice = await getEthPriceInUsd(provider, env.PRICE_FEED);
+      const ethPrice = await getEthPriceInUsd(chainId);
       const rawUsdcFee = parseFloat(ethFee) * ethPrice;
       const usdcFee = rawUsdcFee > 0 && rawUsdcFee < 0.01 ? "< 0.01" : rawUsdcFee.toFixed(2);
       setEstimatedFee({ eth: ethFee, usdc: usdcFee });
@@ -206,8 +207,7 @@ export default function BatchSendView() {
     setPending(true);
     setGlobalLoading(true, "Sending Batch UserOperation...");
     try {
-      const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, provider);
-      const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
+      const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: 0 });
 
       const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, chainId);
 
@@ -264,7 +264,7 @@ export default function BatchSendView() {
          userOp.paymasterData = selectedGasToken;
       }
 
-      const hash = await entryPoint.getUserOpHash(packUserOp(userOp));
+      const hash = computeUserOpHash(packUserOp(userOp), env.ENTRY_POINT, chainId);
       userOp.signature = await signer.signMessage(ethers.getBytes(hash));
 
       const opHash = await sendUserOperation(userOp, chainId);

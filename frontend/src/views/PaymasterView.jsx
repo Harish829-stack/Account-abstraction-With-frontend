@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { ethers } from 'ethers';
 import { useAppContext } from '../context/AppContext';
-import { IEntryPointABI, ERC20_ABI } from '../utils/abis';
+import { ERC20_ABI } from '../utils/abis';
 import { toHex, packUserOp, encodeERC7579Single } from '../utils/helpers';
+import { getEntryPointNonce, getAccountChainState } from '../utils/backendApi';
+import { computeUserOpHash } from '../utils/userOpHash';
 import { sendUserOperation, estimateUserOperationGas, getDynamicGasFees, applyBufferedGasEstimate } from '../utils/bundler';
 import { useToast } from '../context/ToastContext';
 import { Fuel, ShieldCheck, Zap, Info, ArrowUpRight, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../utils/errors';
-import { SHARED_CONTRACTS } from '../config/chains';
 import { ActionTag } from '../constants/actionTags';
 
 export default function PaymasterView() {
@@ -64,8 +65,8 @@ export default function PaymasterView() {
       // The EntryPoint deposit is not tracked by the backend; read it once here, at the moment the user acts.
       let depositWei = saEntryPointDeposit || "0";
       try {
-        const entryPoint = new ethers.Contract(SHARED_CONTRACTS.ENTRY_POINT, IEntryPointABI, provider);
-        depositWei = (await entryPoint.balanceOf(smartAccountAddress)).toString();
+        const state = await getAccountChainState({ smartAccountAddress, chainId, force: true });
+        if (state?.entryPointDepositWei != null) depositWei = String(state.entryPointDepositWei);
       } catch (depositError) {
         console.warn("Could not read the EntryPoint deposit; using the balance only:", depositError);
       }
@@ -88,8 +89,7 @@ export default function PaymasterView() {
       
       const callData = encodeERC7579Single(targetToken, 0n, inner);
 
-      const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, provider);
-      const nonce = await entryPoint.getNonce(smartAccountAddress, 0);
+      const nonce = await getEntryPointNonce({ smartAccountAddress, chainId, key: 0 });
 
       const userOp = {
         sender: smartAccountAddress,
@@ -119,7 +119,7 @@ export default function PaymasterView() {
         userOp.preVerificationGas = toHex(50000);
       }
 
-      const hash = await entryPoint.getUserOpHash(packUserOp(userOp));
+      const hash = computeUserOpHash(packUserOp(userOp), env.ENTRY_POINT, chainId);
       userOp.signature = await signer.signMessage(ethers.getBytes(hash));
 
       toast.info("Sending UserOp to approve Gas Sponsorship...");

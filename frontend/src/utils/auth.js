@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { createWalletAuth } from './auth-session';
+import { clearQueries, invalidateAfterWrite } from './queryCache';
 
 const env = import.meta.env;
 const origin = window.location.origin;
@@ -16,12 +17,14 @@ function requireApiUrl(value) {
 }
 
 export const configureWalletAuth = auth.configure;
-export const clearWalletAuth = auth.clear;
+export const clearWalletAuth = (...args) => { clearQueries(); return auth.clear(...args); };
 export const getAuthHeaders = auth.headers;
 
 export async function authenticatedFetch(url, options = {}) {
   requireApiUrl(url);
-  return fetch(url, { ...options, redirect: 'error', headers: { ...options.headers, ...await auth.headers() } });
+  const response = await fetch(url, { ...options, redirect: 'error', headers: { ...options.headers, ...await auth.headers() } });
+  if (response.ok) invalidateAfterWrite(options.method, url);
+  return response;
 }
 
 const authenticatedAxios = axios.create();
@@ -29,5 +32,9 @@ authenticatedAxios.interceptors.request.use(async (config) => {
   requireApiUrl(config.url);
   Object.assign(config.headers, await auth.headers());
   return config;
+});
+authenticatedAxios.interceptors.response.use((response) => {
+  invalidateAfterWrite(response.config?.method, response.config?.url);
+  return response;
 });
 export default authenticatedAxios;

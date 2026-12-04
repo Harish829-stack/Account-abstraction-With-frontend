@@ -7,6 +7,9 @@ import { Shield, CheckCircle, UserPlus, PlayCircle, Settings, ChevronRight, XCir
 import { SmartAccountABI, IEntryPointABI, SocialRecoveryValidatorABI } from '../utils/abis';
 import { estimateUserOperationGas, getDynamicGasFees, applyBufferedGasEstimate } from '../utils/bundler';
 import WebAuthnView from './WebAuthnView';
+import { getAccountChainState, getEntryPointNonce } from '../utils/backendApi';
+import { moduleContract } from '../utils/moduleContract';
+import { computeUserOpHash } from '../utils/userOpHash';
 import { getFriendlyErrorMessage } from '../utils/errors';
 import { ActionTag } from '../constants/actionTags';
 
@@ -43,13 +46,13 @@ export default function ProfileView() {
   const [isExecuting, setIsExecuting] = useState(false);
 
   const checkRecoveryModule = async () => {
-      if (!smartAccountAddress || !provider || !validatorAddr) {
+      if (!smartAccountAddress || !chainId || !validatorAddr) {
           setCheckingRecovery(false);
           return;
       }
       try {
-          const account = new ethers.Contract(smartAccountAddress, SmartAccountABI, provider);
-          const installed = await account.isModuleInstalled(1, validatorAddr, "0x");
+          const state = await getAccountChainState({ smartAccountAddress, chainId });
+          const installed = Boolean(state?.modules?.ok && state.modules.rawValidators.some((v) => v.toLowerCase() === validatorAddr.toLowerCase()));
           setIsRecoveryInstalled(installed);
           if (installed) {
               setTargetSmartAccount(smartAccountAddress); // default value
@@ -109,10 +112,10 @@ export default function ProfileView() {
   };
 
   const queryRecoveryDetails = async () => {
-      if (!smartAccountAddress || !provider || !validatorAddr) return;
+      if (!smartAccountAddress || !chainId || !validatorAddr) return;
       setQueryingRecovery(true);
       try {
-          const recoveryValidator = new ethers.Contract(validatorAddr, SocialRecoveryValidatorABI, provider);
+          const recoveryValidator = moduleContract(validatorAddr, SocialRecoveryValidatorABI, chainId);
           
           const config = await recoveryValidator.recoveryConfigs(smartAccountAddress);
           if (config.threshold === 0n) {
@@ -167,7 +170,7 @@ export default function ProfileView() {
         if (recoveryDetails && recoveryDetails.guardians) {
             guardiansToClear = recoveryDetails.guardians;
         }
-        const prev = await getPrevValidator(smartAccountAddress, validatorAddr, provider);
+        const prev = await getPrevValidator(smartAccountAddress, validatorAddr, chainId);
         const disableData = ethers.AbiCoder.defaultAbiCoder().encode(["address[]"], [guardiansToClear]);
         const deInitData = ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes"], [prev, disableData]);
         
@@ -242,7 +245,7 @@ export default function ProfileView() {
       setIsExecuting(true);
       setGlobalLoading(true, "Executing Recovery...");
       try {
-          const recoveryValidator = new ethers.Contract(validatorAddr, SocialRecoveryValidatorABI, provider);
+          const recoveryValidator = moduleContract(validatorAddr, SocialRecoveryValidatorABI, chainId);
           const canRecover = await recoveryValidator.canRecover(targetSmartAccount, newOwner);
           if (!canRecover) {
               throw new Error("Cannot recover yet. Threshold not met or delay hasn't passed.");
@@ -252,7 +255,7 @@ export default function ProfileView() {
           // execute(single, K1MeeValidator.transferOwnership(newOwner)). It consumes the request on success.
           const callData = await recoveryValidator.recoveryCallData(newOwner);
           const entryPoint = new ethers.Contract(env.ENTRY_POINT, IEntryPointABI, signer);
-          const nonce = await entryPoint.getNonce(targetSmartAccount, getNonceForValidator(validatorAddr));
+          const nonce = await getEntryPointNonce({ smartAccountAddress: targetSmartAccount, chainId, key: getNonceForValidator(validatorAddr) });
 
           const { maxPriorityFeePerGas, maxFeePerGas } = await getDynamicGasFees(provider, chainId);
 
@@ -285,7 +288,7 @@ export default function ProfileView() {
           }
 
           let packedOp = packUserOp(userOp);
-          const userOpHash = await entryPoint.getUserOpHash(packedOp);
+          const userOpHash = computeUserOpHash(packedOp, env.ENTRY_POINT, chainId);
           
           // Sign the userOpHash with the connected wallet (must be newOwner)
           const rawSig = await signer.signMessage(ethers.getBytes(userOpHash));
