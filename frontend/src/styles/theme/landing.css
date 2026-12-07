@@ -153,10 +153,25 @@
 
 /* ---------- Navigation ------------------------------------------------------------ */
 .lp-nav {
-  position: sticky;
+  /* Fixed, not sticky: app.css sets overflow-x: hidden on body, which
+     disables sticky positioning against the page scroll. */
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 50;
   padding: 14px 0;
+  pointer-events: none;
+}
+
+.lp-nav__bar { pointer-events: auto; }
+
+/* Reserve the space the fixed nav covers; anchor jumps land below it. */
+.wc-landing { padding-top: 92px; }
+html:has(.wc-landing) { scroll-padding-top: 100px; scroll-behavior: smooth; }
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(.wc-landing) { scroll-behavior: auto; }
 }
 
 .lp-nav__bar {
@@ -166,11 +181,16 @@
   gap: 20px;
   padding: 10px 12px 10px 18px;
   border-radius: var(--r-pill);
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  /* Frosted glass: content scrolling underneath stays visible but blurred. */
+  background: color-mix(in srgb, white 62%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
   border: 1px solid var(--glass-border);
   box-shadow: var(--elev-2);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .lp-nav__bar { background: var(--glass-solid); }
 }
 
 .lp-brand {
@@ -224,6 +244,7 @@
   /* Fill the first screen under the nav. */
   min-height: calc(100vh - 92px);
   min-height: calc(100dvh - 92px);
+  padding-top: clamp(16px, 3vh, 48px);
 }
 
 .lp-badges {
