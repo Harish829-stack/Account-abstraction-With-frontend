@@ -20,6 +20,7 @@ function versionOf(key) {
 /** Time-to-live presets (ms) per kind of data. SSE invalidation makes the long ones safe. */
 export const TTL = {
   account: 60_000,
+  profile: 5 * 60_000,
   history: 30_000,
   market: 60_000,
   portfolio: 30_000,
