@@ -9,17 +9,17 @@
    ========================================================================== */
 
 html:has(.wc-shell, .wc-landing) {
-  /* Density: 65% lighter than the first pass (chosen 2026-12-07), between preview C and D, filled brand pills kept. */
+  /* Density: 70% lighter than the first pass (chosen 2026-12-07; previously 65%), filled brand pills kept. */
   /* Surfaces and brand ----------------------------------------------------- */
-  --bg: #FFFBF8;
-  --bg-tint: #FFF7F5;
+  --bg: #FFFCF9;
+  --bg-tint: #FFF8F6;
   --orb-coral: #FF7A59;
   --orb-peach: #FF9A6B;
   --orb-amber: #FFB347;
-  --orb-coral-opacity: 0.075;
-  --orb-peach-opacity: 0.10;
-  --orb-amber-opacity: 0.09;
-  --wave-opacity: 0.5;
+  --orb-coral-opacity: 0.06;
+  --orb-peach-opacity: 0.08;
+  --orb-amber-opacity: 0.07;
+  --wave-opacity: 0.45;
 
   --brand-deep: #F2552C;
   --brand: #FF7A59;
@@ -29,7 +29,7 @@ html:has(.wc-shell, .wc-landing) {
   /* White text sits on filled brand UI (pills, buttons, icon tiles).
      #F2552C → #FF7A59 → #FF9A6B measures 3.4 / 2.6 / 2.1 : 1 against white,
      which fails WCAG AA, so the fill stops are darkened until every stop
-     clears 3 : 1 (3.7 / 3.3 / 3.0 : 1 at the 65% density). Text is never lightened. */
+     clears 3 : 1 (3.7 / 3.3 / 3.0 : 1 at the 70% density). Text is never lightened. */
   --brand-fill-deep: #E35530;
   --brand-fill: #EA6440;
   --brand-fill-soft: #E9714A;
@@ -51,10 +51,10 @@ html:has(.wc-shell, .wc-landing) {
   --text-on-brand: #FFFFFF;
 
   /* Glass ------------------------------------------------------------------- */
-  --glass: rgba(255, 255, 255, 0.77);
-  --glass-strong: rgba(255, 255, 255, 0.88);
+  --glass: rgba(255, 255, 255, 0.79);
+  --glass-strong: rgba(255, 255, 255, 0.89);
   --glass-solid: rgba(255, 255, 255, 0.92);
-  --glass-inner: rgba(255, 255, 255, 0.76);
+  --glass-inner: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(255, 255, 255, 0.75);
   --glass-border-strong: rgba(255, 255, 255, 0.95);
   --hairline: rgba(43, 26, 20, 0.08);
@@ -82,17 +82,17 @@ html:has(.wc-shell, .wc-landing) {
   --danger-edge: color-mix(in srgb, var(--danger) 26%, white);
   --info-tint: color-mix(in srgb, var(--info) 11%, white);
   --info-edge: color-mix(in srgb, var(--info) 26%, white);
-  --brand-tint: color-mix(in srgb, var(--brand) 8%, white);
-  --brand-edge: color-mix(in srgb, var(--brand) 19%, white);
+  --brand-tint: color-mix(in srgb, var(--brand) 7%, white);
+  --brand-edge: color-mix(in srgb, var(--brand) 18%, white);
   --brand-hover: rgba(255, 122, 89, 0.08);
   --brand-ring: rgba(255, 122, 89, 0.30);
 
   /* Elevation (warm-tinted) --------------------------------------------------- */
-  --elev-1: 0 2px 8px rgba(255, 122, 89, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --elev-2: 0 10px 30px rgba(255, 122, 89, 0.06), 0 2px 6px rgba(43, 26, 20, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --elev-3: 0 24px 60px rgba(255, 122, 89, 0.105), 0 8px 16px rgba(43, 26, 20, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  --glow: 0 8px 20px rgba(242, 85, 44, 0.16);
-  --glow-sm: 0 4px 10px rgba(242, 85, 44, 0.14);
+  --elev-1: 0 2px 8px rgba(255, 122, 89, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --elev-2: 0 10px 30px rgba(255, 122, 89, 0.055), 0 2px 6px rgba(43, 26, 20, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --elev-3: 0 24px 60px rgba(255, 122, 89, 0.095), 0 8px 16px rgba(43, 26, 20, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --glow: 0 8px 20px rgba(242, 85, 44, 0.15);
+  --glow-sm: 0 4px 10px rgba(242, 85, 44, 0.13);
   --inset-input: inset 0 1px 3px rgba(43, 26, 20, 0.06);
   --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   --edge-shade: inset 0 -2px 4px rgba(0, 0, 0, 0.08);
