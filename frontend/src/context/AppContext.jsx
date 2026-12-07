@@ -36,6 +36,8 @@ const FINANCIAL_API = (import.meta.env.VITE_FINANCIAL_AGENT_URL || import.meta.e
 const SHARED_DATA_CACHE_KEY = "aa_wallet_shared_data_cache";
 const AGENT_READY_CACHE_KEY = "aa_wallet_agent_ready_accounts";
 const SHARED_DATA_MAX_AGE_MS = 5 * 60 * 1000;
+/** Waits before re-reading the profile after a failure (then give up and log why). */
+const PROFILE_RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
 const EMPTY_SHARED_DATA_CACHE = {
   portfolio: {},
   prices: {},
@@ -252,14 +254,28 @@ export const AppProvider = ({ children }) => {
       return undefined;
     }
     let active = true;
-    getProfile({ ownerEoa: eoaAddress })
-      .then((profile) => {
-        if (!active) return;
-        setUsername(profile?.username ?? null);
-        setProfileLoaded(Boolean(profile));
-      })
-      .catch((error) => console.warn("Failed to load profile:", error));
-    return () => { active = false; };
+    let timer = null;
+    // Retried a few times: during a deploy the frontend can be live before the backend has the /profile routes, and a
+    // single failed read would otherwise hide the username feature (no prompt, address greeting) until a full reload.
+    const load = (attempt) => {
+      getProfile({ ownerEoa: eoaAddress, force: attempt > 0 })
+        .then((profile) => {
+          if (!active) return;
+          setUsername(profile?.username ?? null);
+          setProfileLoaded(Boolean(profile));
+        })
+        .catch((error) => {
+          if (!active) return;
+          if (attempt < PROFILE_RETRY_DELAYS_MS.length) {
+            timer = setTimeout(() => load(attempt + 1), PROFILE_RETRY_DELAYS_MS[attempt]);
+            return;
+          }
+          const hint = error?.status === 404 ? " The backend has no /profile routes: is the latest backend deployed?" : "";
+          console.error(`Username unavailable: GET /profile/me failed (${error?.status || error?.message}).${hint}`);
+        });
+    };
+    load(0);
+    return () => { active = false; clearTimeout(timer); };
   }, [eoaAddress, chainId, expectedChainId]);
 
   const saveUsername = async (name) => {
