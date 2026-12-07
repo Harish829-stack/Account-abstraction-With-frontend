@@ -9,7 +9,10 @@
 
 .wc-landing {
   --lp-display: 'Archivo', 'Inter', system-ui, sans-serif;
-  --lp-max: 1200px;
+  /* Fluid layout: content spans the display with responsive side gutters;
+     the cap only protects ultra-wide (>2000px) screens. */
+  --lp-gutter: clamp(20px, 4.5vw, 96px);
+  --lp-max: 1840px;
   position: relative;
   min-height: 100vh;
   color: var(--text);
@@ -20,7 +23,7 @@
 }
 
 .lp-container {
-  width: min(100% - 48px, var(--lp-max));
+  width: min(100% - 2 * var(--lp-gutter), var(--lp-max));
   margin-inline: auto;
 }
 
@@ -39,7 +42,7 @@
   font-family: var(--lp-display);
   font-stretch: 72%;
   font-weight: 850;
-  font-size: clamp(52px, 7.4vw, 104px);
+  font-size: clamp(52px, 7vw, 148px);
   line-height: 0.92;
   letter-spacing: -0.015em;
   color: var(--text);
@@ -54,7 +57,7 @@
 }
 
 .lp-display--sm {
-  font-size: clamp(36px, 4.6vw, 64px);
+  font-size: clamp(36px, 4.4vw, 88px);
   line-height: 0.98;
 }
 
@@ -62,16 +65,16 @@
   font-family: var(--lp-display);
   font-stretch: 75%;
   font-weight: 800;
-  font-size: clamp(36px, 4.4vw, 60px);
+  font-size: clamp(36px, 4vw, 80px);
   line-height: 1;
   letter-spacing: -0.01em;
   color: var(--text);
 }
 
 .lp-lede {
-  max-width: 540px;
-  margin-top: 22px;
-  font-size: 17px;
+  max-width: 640px;
+  margin-top: 24px;
+  font-size: clamp(16px, 1.05vw, 20px);
   line-height: 1.6;
   color: var(--text-muted);
 }
@@ -86,14 +89,14 @@
 }
 
 .lp-head {
-  max-width: 760px;
+  max-width: 980px;
   margin: 0 auto 48px;
   text-align: center;
 }
 
 .lp-head p {
   margin-top: 16px;
-  font-size: 16.5px;
+  font-size: clamp(16px, 1vw, 19px);
   line-height: 1.6;
   color: var(--text-muted);
 }
@@ -214,11 +217,13 @@
 /* ---------- Hero ------------------------------------------------------------------ */
 .lp-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
-  gap: 56px;
-  padding: 72px 0 96px;
-  min-height: min(860px, calc(100vh - 80px));
+  gap: clamp(32px, 5vw, 120px);
+  padding: clamp(40px, 6vh, 96px) 0 clamp(64px, 8vh, 120px);
+  /* Fill the first screen under the nav. */
+  min-height: calc(100vh - 92px);
+  min-height: calc(100dvh - 92px);
 }
 
 .lp-badges {
@@ -288,6 +293,10 @@
 .lp-hero__visual {
   position: relative;
   aspect-ratio: 1 / 0.86;
+  width: 100%;
+  max-width: 860px;
+  max-height: 720px;
+  justify-self: end;
   display: grid;
   place-items: center;
 }
@@ -336,7 +345,8 @@
 .lp-window__dots span:nth-child(2) { background: color-mix(in srgb, var(--brand-amber) 70%, white); }
 
 .lp-window--hero {
-  width: 82%;
+  width: 84%;
+  max-width: 660px;
   padding: 18px 18px 22px;
   display: flex;
   flex-direction: column;
@@ -350,7 +360,7 @@
   width: fit-content;
   padding: 10px 16px 10px 10px;
   border-radius: var(--r-pill);
-  font-size: 15px;
+  font-size: clamp(14px, 0.95vw, 18px);
   font-weight: 500;
   color: var(--text);
   background: var(--bg);
@@ -471,10 +481,10 @@
 }
 
 /* ---------- Sections ---------------------------------------------------------------- */
-.lp-section { padding: 96px 0; }
+.lp-section { padding: clamp(64px, 8vw, 140px) 0; }
 
 .lp-band {
-  padding: 96px 0;
+  padding: clamp(64px, 8vw, 140px) 0;
   background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--brand) 6%, transparent) 30%, color-mix(in srgb, var(--brand) 6%, transparent) 70%, transparent);
 }
 
@@ -488,7 +498,7 @@
 .lp-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: clamp(16px, 1.6vw, 32px);
 }
 
 .lp-step {
@@ -504,7 +514,9 @@
 
 .lp-step__art {
   position: relative;
-  aspect-ratio: 1 / 0.9;
+  aspect-ratio: 4 / 3;
+  max-height: 380px;
+  width: 100%;
   display: grid;
   place-items: center;
   margin-bottom: 22px;
@@ -512,6 +524,7 @@
 
 .lp-window--mini {
   width: 68%;
+  max-width: 380px;
   height: 50%;
   padding: 12px;
   display: grid;
@@ -564,7 +577,7 @@
   font-family: var(--lp-display);
   font-stretch: 78%;
   font-weight: 800;
-  font-size: 30px;
+  font-size: clamp(26px, 2vw, 38px);
   line-height: 1;
 }
 
@@ -740,7 +753,7 @@
 .lp-bento {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
+  gap: clamp(16px, 1.6vw, 32px);
 }
 
 .lp-bento__card {
@@ -748,8 +761,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 20px;
-  min-height: 250px;
-  padding: 30px;
+  min-height: clamp(240px, 16vw, 320px);
+  padding: clamp(24px, 2.2vw, 44px);
   border-radius: var(--r-card);
   overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 10%, white), color-mix(in srgb, var(--brand-amber) 12%, white));
@@ -764,7 +777,7 @@
   font-family: var(--lp-display);
   font-stretch: 78%;
   font-weight: 800;
-  font-size: 30px;
+  font-size: clamp(26px, 2vw, 40px);
   line-height: 1;
 }
 
@@ -875,7 +888,7 @@
   font-family: var(--lp-display);
   font-stretch: 78%;
   font-weight: 800;
-  font-size: 28px;
+  font-size: clamp(24px, 1.8vw, 36px);
   line-height: 1;
 }
 
@@ -937,7 +950,7 @@
   color: var(--text-muted);
 }
 
-.lp-faq .lp-accordion { max-width: 820px; margin: 0 auto; }
+.lp-faq .lp-accordion { max-width: 1100px; margin: 0 auto; }
 
 /* Final CTA */
 .lp-final {
@@ -945,7 +958,7 @@
   isolation: isolate;
   overflow: hidden;
   margin: 40px 0 96px;
-  padding: 88px 40px;
+  padding: clamp(56px, 8vw, 128px) clamp(22px, 4vw, 80px);
   text-align: center;
   border-radius: 36px;
   background: var(--glass-solid);
@@ -963,7 +976,7 @@
     radial-gradient(55% 80% at 0% 100%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 70%);
 }
 
-.lp-final h2 { max-width: 900px; margin: 0 auto; }
+.lp-final h2 { max-width: 1280px; margin: 0 auto; }
 
 .lp-final p {
   max-width: 620px;
