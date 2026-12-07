@@ -3728,3 +3728,9 @@ a:hover {
   .confirm-dialog__backdrop,
   .confirm-dialog { animation: none; }
 }
+
+/* Username prompt (reuses the confirm-dialog shell) */
+.username-modal__label { display: block; margin: 1rem 0 0.35rem; font-size: 0.85rem; color: var(--text-muted); }
+.username-modal__hint { margin: 0.45rem 0 0; font-size: 0.82rem; color: var(--text-muted); }
+.username-modal__hint--ok { color: var(--success, #2e9e6b); }
+.username-modal__hint--bad { color: var(--danger, #d64545); }

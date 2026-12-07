@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useAppContext } from './context/AppContext';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import UsernameModal from './components/UsernameModal';
 import HomeView from './views/HomeView';
 import { AlertTriangle } from 'lucide-react';
 import { getDefaultChainId, getDefaultChainName, getSupportedChainIds } from './config/chains';
@@ -16,7 +17,8 @@ const UnifiedAgentView = lazy(() => import('./views/UnifiedAgentView'));
 const MintUSDCView = lazy(() => import('./views/MintUSDCView'));
 
 function App() {
-  const { currentView, eoaAddress, chainId, switchNetwork, isTxLoading, txLoadingMessage } = useAppContext();
+  const { currentView, eoaAddress, chainId, switchNetwork, isTxLoading, txLoadingMessage, username, profileLoaded } = useAppContext();
+  const [usernameDeferred, setUsernameDeferred] = useState(false);
   const isConnected = !!eoaAddress;
   
   const SUPPORTED_CHAINS = getSupportedChainIds();
@@ -122,6 +124,9 @@ function App() {
           </Suspense>
         </main>
       </div>
+      {isConnected && !isNetworkMismatch && profileLoaded && !username && !usernameDeferred && (
+        <UsernameModal onSkip={() => setUsernameDeferred(true)} />
+      )}
       {renderGlobalLoader()}
     </div>
   );
