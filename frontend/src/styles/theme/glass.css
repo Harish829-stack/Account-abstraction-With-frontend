@@ -32,10 +32,14 @@ html:has(.wc-shell) ::selection {
   isolation: isolate;
   display: grid;
   grid-template-columns: 284px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 20px;
   padding: 20px;
-  min-height: 100vh;
-  min-height: 100dvh;
+  /* Fixed-height app frame: the sidebar and top bar never move; only the
+     content column scrolls. */
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   color: var(--text);
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -45,6 +49,10 @@ html:has(.wc-shell) ::selection {
 .wc-shell :is(button, a, input, select, textarea):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+.wc-shell:has(> .network-alert) {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 /* ---------- Ambient orbs (behind everything) --------------------------- */
@@ -767,10 +775,9 @@ button.wc-chip:disabled {
 
 /* ---------- Sidebar ---------------------------------------------------------------------- */
 .wc-sidebar {
-  position: sticky;
-  top: 20px;
-  height: calc(100vh - 40px);
-  height: calc(100dvh - 40px);
+  position: relative;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 26px 14px 18px;
@@ -963,17 +970,33 @@ button.wc-nav__item {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  /* The only scroll container. Side/bottom padding (offset by negative
+     margin) keeps card shadows and hover lift from being clipped. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  margin: 0 -12px;
+  padding: 0 12px 24px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
 }
 
+.wc-content::-webkit-scrollbar { width: 8px; }
+.wc-content::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 8px; }
+
 .wc-main {
+  flex: 1 0 auto;
   min-width: 0;
-  padding-bottom: 24px;
 }
 
 .wc-topbar {
   position: sticky;
-  top: 20px;
-  z-index: 25;
+  top: 0;
+  flex: none;
+  z-index: 40;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -987,6 +1010,15 @@ button.wc-nav__item {
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   box-shadow: var(--elev-2);
+  transition: background var(--t-base) ease, box-shadow var(--t-base) ease;
+}
+
+/* Content scrolled under the bar: stronger frosted glass and depth. */
+.wc-topbar.is-scrolled {
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  box-shadow: var(--elev-3);
 }
 
 .wc-pill {
@@ -1137,9 +1169,11 @@ button.wc-pill:hover,
 @media (max-width: 767px) {
   .wc-shell {
     grid-template-columns: minmax(0, 1fr);
-    padding: 12px 12px 104px;
+    padding: 12px 12px 0;
     gap: 14px;
   }
+
+  .wc-content { padding-bottom: 104px; }
 
   /* Sidebar becomes a floating bottom tab bar. */
   .wc-sidebar {
@@ -1167,7 +1201,17 @@ button.wc-pill:hover,
   .wc-nav__item.is-active::before { display: none; }
   .wc-nav__item[data-tip]::after { display: none; }
 
-  .wc-topbar { position: static; justify-content: flex-start; }
+  /* One compact row on phones; pills scroll sideways instead of wrapping. */
+  .wc-topbar {
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    min-height: 0;
+    padding: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .wc-topbar::-webkit-scrollbar { display: none; }
+  .wc-topbar > * { flex: none; }
   .wc-grid { gap: 16px; }
   .wc-col-4,
   .wc-col-6,

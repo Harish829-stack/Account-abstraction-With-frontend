@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { shortenAddress } from '../utils/helpers';
 import { getDefaultChainId, getSupportedChains } from '../config/chains';
@@ -10,6 +10,19 @@ export default function Navbar() {
   const activeChains = getSupportedChains();
   const defaultChainId = getDefaultChainId();
   const toast = useToast();
+  const barRef = useRef(null);
+
+  // Presentation only: mark the bar while the content column is scrolled so it
+  // switches to the stronger glass. Writes a class on the DOM node; no React state.
+  useEffect(() => {
+    const bar = barRef.current;
+    const scroller = bar?.closest('.wc-content');
+    if (!bar || !scroller) return undefined;
+    const sync = () => bar.classList.toggle('is-scrolled', scroller.scrollTop > 4);
+    sync();
+    scroller.addEventListener('scroll', sync, { passive: true });
+    return () => scroller.removeEventListener('scroll', sync);
+  }, [eoaAddress]);
 
   if (!eoaAddress) return null;
 
@@ -20,7 +33,7 @@ export default function Navbar() {
   };
 
   return (
-    <header className="wc-topbar" aria-label="Account">
+    <header ref={barRef} className="wc-topbar" aria-label="Account">
       {/* Smart Account pill: same copy-to-clipboard handler as before */}
       {smartAccountAddress && (
         <button

@@ -111,27 +111,61 @@
 }
 
 /* ---------- Workspace layout ------------------------------------------------- */
+/* The Workspace fills the remaining viewport height and never grows with the
+   conversation: the chat panel and agent panel are fixed-height and scroll
+   internally. Chain: main → page → panes → pane → .wc-ws. */
+.wc-main:has(.wc-ws) {
+  flex: 1 1 0;
+  min-height: 560px;
+  display: flex;
+  flex-direction: column;
+}
+
+.wc-main:has(.wc-ws) > .wc-page {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.wc-page:has(.wc-ws) > .panes {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wc-page:has(.wc-ws) > .panes > .pane {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 .wc-ws {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--gutter);
-  align-items: start;
+  height: 100%;
+  min-height: 0;
 }
 
 .wc-ws__chat {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
-  min-height: 560px;
 }
 
 .wc-ws__side {
-  position: sticky;
-  top: 100px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  height: 100%;
+  min-height: 0;
   padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
 }
 
 .wc-ws__head {
@@ -203,13 +237,20 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
   padding: 24px;
-  height: calc(100vh - 290px);
-  min-height: 420px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: transparent;
 }
+
+/* Messages keep their natural size inside the scrolling thread. */
+.wc-chat .ws__thread > * { flex-shrink: 0; }
+
+.wc-chat .composer { flex: none; }
 
 .wc-chat .ws__thread::-webkit-scrollbar { width: 8px; }
 .wc-chat .ws__thread::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 8px; }
@@ -417,8 +458,15 @@
 }
 
 @media (max-width: 1023px) {
-  .wc-ws { grid-template-columns: minmax(0, 1fr); }
-  .wc-ws__side { position: static; order: -1; }
+  /* Stacked: agent panel on top (natural height), chat below at a fixed height. */
+  .wc-main:has(.wc-ws) { flex: 1 0 auto; }
+  .wc-ws {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    height: auto;
+  }
+  .wc-ws__side { order: -1; height: auto; overflow: visible; }
+  .wc-ws__chat { height: 70vh; height: 70dvh; min-height: 420px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -426,4 +474,55 @@
   .wc-chat .suggestion-btn { transition: none; }
   .wc-cap:hover { transform: none; }
   .wc-chat .typing-dots span { animation: none; }
+}
+
+/* Composer: the legacy composer__* rules (dark, mint) must not leak through. */
+.wc-chat .composer__send,
+.wc-chat .composer__send:disabled,
+.wc-chat .composer__send:hover:not(:disabled) {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-control);
+  color: var(--text-on-brand);
+  background: var(--brand-gradient);
+  box-shadow: var(--glow-sm), var(--edge-light);
+}
+
+.wc-chat .composer__send:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+.wc-chat .composer__input,
+.wc-chat .composer__input:focus {
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--hairline);
+}
+
+.wc-chat .composer__input:focus {
+  background: var(--glass-solid);
+  border-color: var(--brand-edge);
+  box-shadow: var(--inset-input), 0 0 0 3px var(--brand-ring);
+}
+
+.wc-chat .composer__input::placeholder { color: var(--text-faint); }
+
+/* Agent panel: header, chips and actions stay put; only the usage list scrolls. */
+@media (min-width: 1024px) {
+  .wc-ws__side { overflow: hidden; }
+  .wc-ws__side > .wc-ws__head,
+  .wc-ws__side > .wc-ws__chips,
+  .wc-ws__side > .wc-ws__actions { flex: none; }
+  .wc-ws__side > .wc-usage {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: 0 -6px;
+    padding: 2px 6px 6px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--hairline-strong) transparent;
+  }
+  .wc-ws__side > .wc-ws__actions { margin-top: auto; }
 }
