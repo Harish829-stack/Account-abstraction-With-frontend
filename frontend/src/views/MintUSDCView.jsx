@@ -13,8 +13,10 @@ import {
   ArrowUpRight, 
   Sparkles, 
   Info,
-  AlertCircle
+  AlertCircle,
+  Droplets
 } from 'lucide-react';
+import { GlassCard, IconTile, Chip } from '../components/glass';
 import { getExplorerTxUrl } from '../config/chains';
 import { getFriendlyErrorMessage } from '../utils/errors';
 
@@ -152,172 +154,164 @@ export default function MintUSDCView() {
   }
 
   return (
-    <div className="w-full min-h-[calc(100vh-140px)] bg-[#07090e] text-gray-100 font-sans px-4 sm:px-6 lg:px-8 py-6 pb-16 overflow-y-auto">
-      <div className="w-full space-y-6">
-        
+    <div className="wc-page">
+
         {/* Header Breadcrumb & Status */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-white/5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#00f59b]/10 border border-[#00f59b]/30 flex items-center justify-center text-[#00f59b] shadow-[0_0_20px_rgba(0,245,155,0.15)]">
-              <Coins className="w-5 h-5 text-[#00f59b]" />
-            </div>
+        <div className="wc-page-head">
+          <div className="wc-title-row">
+            <IconTile icon={Droplets} />
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-white">USDC Testnet Faucet & Yield</h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono tracking-wider bg-emerald-500/10 text-[#00f59b] border border-[#00f59b]/30">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="wc-h1">USDC Testnet Faucet & Yield</h1>
+                <Chip tone="brand" mono>
                   ERC-7579 BATCH
-                </span>
+                </Chip>
               </div>
-              <p className="text-xs text-gray-400 mt-0.5">Testnet token minting & atomic batched UserOp liquidity routing</p>
+              <p className="wc-sub mt-1">Testnet token minting & atomic batched UserOp liquidity routing</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs">
-            <div className="px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/5 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#00f59b] animate-pulse"></span>
-              <span className="text-gray-400">Vault Target:</span>
-              <span className="text-white font-medium">
-                {smartAccountAddress.slice(0, 6)}...{smartAccountAddress.slice(-4)}
-              </span>
-            </div>
+          <div className="wc-pill">
+            <span className="wc-dot wc-dot--pulse" aria-hidden="true"></span>
+            <span className="wc-pill__key">Vault Target:</span>
+            <span>
+              {smartAccountAddress.slice(0, 6)}...{smartAccountAddress.slice(-4)}
+            </span>
           </div>
         </div>
 
-        {/* Informational Hero Banner */}
-        <div className="rounded-2xl bg-gradient-to-r from-emerald-950/20 via-[#07090e] to-white/[0.02] border border-[#00f59b]/20 p-5 relative overflow-hidden">
-          <div className="absolute -right-8 -top-8 w-40 h-40 bg-[#00f59b]/5 rounded-full blur-2xl pointer-events-none" />
-          <div className="flex items-start gap-4 relative z-10">
-            <div className="w-8 h-8 rounded-lg bg-[#00f59b]/10 border border-[#00f59b]/25 flex items-center justify-center text-[#00f59b] shrink-0 mt-0.5">
-              <Zap className="w-4 h-4 text-[#00f59b]" />
-            </div>
-            <div className="space-y-1.5 text-xs sm:text-sm">
-              <div className="font-semibold text-white flex items-center gap-2">
-                <span>Instant Testnet Mock Assets & 1-Signature Execution</span>
+        <div className="wc-grid">
+          {/* Left: explainer + destination */}
+          <div className="wc-col-6 wc-stack">
+            {/* Informational Hero Banner */}
+            <GlassCard className="wc-hero-note">
+              <IconTile icon={Zap} size="sm" />
+              <div className="space-y-2">
+                <h2 className="wc-h2">
+                  <span>Instant Testnet Mock Assets & 1-Signature Execution</span>
+                </h2>
+                <p>
+                  Mint synthetic testnet <span className="wc-em-brand">USDC</span> directly into your Smart Account to test gas sponsorship, AI copilot sessions, or execute an <strong>atomic batched UserOperation</strong> that approves and deposits into Aave with zero multi-transaction friction.
+                </p>
               </div>
-              <p className="text-gray-400 leading-relaxed font-normal">
-                Mint synthetic testnet <span className="text-[#00f59b] font-medium font-mono">USDC</span> directly into your Smart Account to test gas sponsorship, AI copilot sessions, or execute an <span className="text-white font-medium">atomic batched UserOperation</span> that approves and deposits into Aave with zero multi-transaction friction.
-              </p>
-            </div>
-          </div>
-        </div>
+            </GlassCard>
 
-        {/* ── CARD 1: Direct Mint Faucet ── */}
-        <div className="rounded-2xl bg-white/[0.02] backdrop-blur-xl border border-[#00f59b]/35 p-6 sm:p-8 space-y-5 shadow-2xl relative transition-all duration-300 hover:border-[#00f59b] hover:shadow-[0_0_24px_rgba(0,245,155,0.15)] group">
-          <div className="flex items-center justify-between pb-3 border-b border-white/5">
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-[#00f59b]/10 border border-[#00f59b]/30 flex items-center justify-center text-[#00f59b]">
-                <Coins className="w-4 h-4 text-[#00f59b]" />
+            {/* Account Target Telemetry */}
+            <GlassCard>
+              <div className="wc-card-head">
+                <div className="wc-card-head__title">
+                  <IconTile icon={ShieldCheck} size="sm" />
+                  <h2>Mint Destination (Smart Account)</h2>
+                </div>
               </div>
-              <div>
-                <h2 className="text-base font-bold text-white tracking-tight">Mint Mock USDC</h2>
-                <p className="text-[11px] text-gray-400 font-mono">Direct minting to smart account storage</p>
-              </div>
-            </div>
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/5 text-gray-400 border border-white/5">
-              Max 10,000 / Tx
-            </span>
-          </div>
-
-          {/* Account Target Telemetry */}
-          <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <span className="text-xs font-mono uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#00f59b]" />
-              Mint Destination (Smart Account)
-            </span>
-            <span className="font-mono text-xs text-white break-all bg-white/[0.03] px-2.5 py-1 rounded-md border border-white/5">
-              {smartAccountAddress}
-            </span>
-          </div>
-
-          {/* Amount Form Controls */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="mintAmount" className="text-xs font-mono uppercase tracking-wider text-gray-400 font-medium">
-                Amount to Mint
-              </label>
-              <div className="flex items-center gap-1.5">
-                {['50', '100', '500', '1000'].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setAmount(preset)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-mono transition-all ${
-                      amount === preset
-                        ? 'bg-[#00f59b]/20 text-[#00f59b] border border-[#00f59b]/40'
-                        : 'bg-white/5 text-gray-400 border border-white/5 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="relative group">
-              <input
-                id="mintAmount"
-                type="number"
-                max="10000"
-                min="1"
-                placeholder="100"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full bg-black/60 border border-white/10 rounded-xl py-3.5 pl-4 pr-20 text-lg font-mono font-bold text-white placeholder-gray-600 focus:outline-none focus:border-[#00f59b] focus:ring-1 focus:ring-[#00f59b] transition-all"
-              />
-              <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-2 pointer-events-none">
-                <span className="text-xs font-bold font-mono px-2 py-0.5 rounded bg-white/10 text-gray-300">
-                  USDC
+              <div className="wc-readout">
+                <span className="wc-mono text-[13px] wc-text break-all">
+                  {smartAccountAddress}
                 </span>
               </div>
-            </div>
-            
-            <div className="flex items-center gap-1.5 text-[11px] text-gray-500 font-mono">
-              <Info className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-              <span>Free mock ERC-20 tokens for sandbox simulation on connected testnet.</span>
-            </div>
+            </GlassCard>
           </div>
 
-          <button
-            onClick={handleMint}
-            disabled={pending || !amount}
-            className={`w-full py-3.5 px-6 rounded-xl font-bold font-mono text-sm tracking-wide transition-all flex items-center justify-center gap-2 ${
-              pending || !amount
-                ? 'bg-white/10 text-gray-500 cursor-not-allowed border border-white/5'
-                : 'bg-[#00f59b] text-black hover:bg-[#1affab] hover:shadow-[0_0_25px_rgba(0,245,155,0.4)] hover:-translate-y-0.5 active:scale-[0.99] active:translate-y-0'
-            }`}
-          >
-            {pending ? (
-              <>
-                <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                <span>Minting USDC to Smart Account...</span>
-              </>
-            ) : (
-              <>
-                <Coins className="w-4 h-4" />
-                <span>Mint USDC to Smart Account</span>
-                <ArrowUpRight className="w-4 h-4 opacity-75" />
-              </>
-            )}
-          </button>
+          {/* ── CARD 1: Direct Mint Faucet ── */}
+          <GlassCard className="wc-col-6 flex flex-col gap-5">
+            <div className="wc-card-head !mb-0">
+              <div className="wc-card-head__title">
+                <IconTile icon={Coins} />
+                <div>
+                  <h2>Mint Mock USDC</h2>
+                  <small className="wc-mono">Direct minting to smart account storage</small>
+                </div>
+              </div>
+              <Chip mono>
+                Max 10,000 / Tx
+              </Chip>
+            </div>
+
+            {/* Amount Form Controls */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label htmlFor="mintAmount" className="wc-label uppercase tracking-wider">
+                  Amount to Mint
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {['50', '100', '500', '1000'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAmount(preset)}
+                      className={`wc-chip-btn ${
+                        amount === preset
+                          ? 'is-active'
+                          : ''
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="wc-input-wrap">
+                <input
+                  id="mintAmount"
+                  type="number"
+                  max="10000"
+                  min="1"
+                  placeholder="100"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="wc-input wc-input--lg"
+                />
+                <div className="wc-input-suffix">
+                  <Chip tone="brand" mono>
+                    USDC
+                  </Chip>
+                </div>
+              </div>
+              
+              <div className="flex items-center gap-2 text-[12.5px] wc-muted">
+                <Info className="w-4 h-4 shrink-0" />
+                <span>Free mock ERC-20 tokens for sandbox simulation on connected testnet.</span>
+              </div>
+            </div>
+
+            <button
+              onClick={handleMint}
+              disabled={pending || !amount}
+              className="wc-btn wc-btn--block !min-h-[52px] mt-auto"
+            >
+              {pending ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                  <span>Minting USDC to Smart Account...</span>
+                </>
+              ) : (
+                <>
+                  <Coins className="w-4 h-4" />
+                  <span>Mint USDC to Smart Account</span>
+                  <ArrowUpRight className="w-4 h-4 opacity-75" />
+                </>
+              )}
+            </button>
+          </GlassCard>
         </div>
 
         {/* Verification Protocol Badges */}
-        <div className="pt-2 border-t border-white/5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono text-gray-400">
-          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-white/[0.015] border border-white/5">
-            <CheckCircle2 className="w-4 h-4 text-[#00f59b] shrink-0" />
+        <div className="wc-badge-row">
+          <Chip tone="success">
+            <CheckCircle2 />
             <span>ERC-7579 Multi-Call Batch</span>
-          </div>
-          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-white/[0.015] border border-white/5">
-            <Zap className="w-4 h-4 text-[#00f59b] shrink-0" />
+          </Chip>
+          <Chip tone="success">
+            <Zap />
             <span>Gas Sponsorship Compatible</span>
-          </div>
-          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-white/[0.015] border border-white/5">
-            <ShieldCheck className="w-4 h-4 text-[#00f59b] shrink-0" />
+          </Chip>
+          <Chip tone="success">
+            <ShieldCheck />
             <span>Non-Custodial Settlement</span>
-          </div>
+          </Chip>
         </div>
 
-      </div>
     </div>
   );
 }
