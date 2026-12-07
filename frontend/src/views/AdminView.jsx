@@ -28,7 +28,9 @@ import {
   RefreshCw,
   Database,
   Gauge,
+  ShieldCheck,
 } from 'lucide-react';
+import IconTile from '../components/glass/IconTile';
 import { MultisigABI, ERC20PaymasterABI, StakeableABI } from '../utils/abis';
 import { getMultisigState, getMultisigTransactionHash } from '../utils/backendApi';
 import { getFriendlyErrorMessage } from '../utils/errors';
@@ -432,12 +434,12 @@ export default function AdminView() {
 
   return (
     <div className="admin-shell animate-fade-in">
-      <section className="admin-card ui-topbar">
-        <div className="admin-section-title ui-m-0">
-          <span><Shield size={18} /></span>
-          <h3>Admin Workspace</h3>
+      <section className="wc-page-head">
+        <div className="wc-title-row">
+          <IconTile icon={ShieldCheck} />
+          <h3 className="wc-h1">Admin Workspace</h3>
         </div>
-        <div className="ui-action-row">
+        <div className="wc-seg" role="tablist">
           {[
             ['protocol', 'Protocol Ops'],
             ['operations', 'Operations'],
@@ -446,7 +448,9 @@ export default function AdminView() {
             <button
               key={id}
               type="button"
-              className={`admin-btn ui-button-tight ${adminMode === id ? 'admin-btn-primary' : 'admin-btn-secondary'}`}
+              role="tab"
+              aria-selected={adminMode === id}
+              className={`wc-seg__btn ${adminMode === id ? 'is-active' : ''}`}
               onClick={() => setAdminMode(id)}
             >
               {label}
@@ -456,7 +460,7 @@ export default function AdminView() {
       </section>
 
       {adminNotice && (
-        <div className="admin-status-banner">
+        <div className="wc-alert wc-alert--danger" role="status">
           <BadgeCheck size={17} />
           <span>{adminNotice}</span>
         </div>
