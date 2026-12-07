@@ -13,7 +13,8 @@ const canTilt = () =>
  * Frosted glass surface. `tilt` adds a subtle pointer-follow 3D tilt (Dashboard tiles only).
  * The tilt writes the transform straight to the DOM node, so it never triggers a React render.
  */
-export default function GlassCard({ as: Tag = 'div', tilt = false, panel = false, className = '', children, ...rest }) {
+export default function GlassCard({ as = 'div', tilt = false, panel = false, className = '', children, ...rest }) {
+  const Tag = as;
   const ref = useRef(null);
 
   const tiltHandlers = tilt

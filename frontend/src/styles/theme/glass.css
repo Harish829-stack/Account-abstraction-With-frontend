@@ -1124,11 +1124,11 @@ button.wc-pill:hover,
     transform: translate(0, -50%);
   }
 
-  .wc-col-4 { grid-column: span 6; }
-  .wc-col-4:last-child:nth-child(odd) { grid-column: span 12; }
 }
 
 @media (max-width: 1023px) {
+  .wc-col-4 { grid-column: span 6; }
+  .wc-col-4:last-child { grid-column: span 12; }
   .wc-col-8,
   .wc-col-7,
   .wc-col-5 { grid-column: span 12; }
@@ -1171,7 +1171,7 @@ button.wc-pill:hover,
   .wc-grid { gap: 16px; }
   .wc-col-4,
   .wc-col-6,
-  .wc-col-4:last-child:nth-child(odd) { grid-column: span 12; }
+  .wc-col-4:last-child { grid-column: span 12; }
   .wc-card { padding: 18px; }
 }
 

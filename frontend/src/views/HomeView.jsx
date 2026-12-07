@@ -49,6 +49,8 @@ import {
   ChevronRight,
   Copy,
   MoreVertical,
+  Vault,
+  ShieldCheck,
 } from "lucide-react";
 
 import {
@@ -57,6 +59,7 @@ import {
   AaveV3Widget,
 } from "../components/DashboardFinancialWidgets";
 import AgentDemoView from "../components/AgentDemoView";
+import { GlassCard, IconTile, Chip } from "../components/glass";
 
 // ─── Connected Dashboard ──────────────────────────────────────────────────────
 function ConnectedDashboard() {
@@ -400,202 +403,155 @@ function ConnectedDashboard() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+    <div className="wc-page">
       {/* BEGIN: Greeting & Header Bar */}
-      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-white/5">
+      <section className="wc-page-head">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white flex flex-wrap items-center gap-2">
+          <h1 className="wc-h1 flex flex-wrap items-center gap-x-2">
             <span>Welcome back,</span>
-            <span className="bg-gradient-to-r from-mint via-emerald-300 to-cyan-400 bg-clip-text text-transparent font-mono">
+            <span className="wc-gradient-text">
               {shortenAddress(eoaAddress)}
             </span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1 flex items-center gap-2">
+          <p className="wc-sub mt-1 flex items-center gap-2">
             <span>Your Smart Account Dashboard</span>
-            <span className="inline-block w-1 h-1 rounded-full bg-slate-600"></span>
-            <span className="text-mint font-mono text-xs">{chainLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{chainLabel}</span>
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden sm:inline-flex items-center gap-2 text-[11px] font-mono text-slate-500">
-            <span className="w-1.5 h-1.5 rounded-full bg-mint animate-pulse"></span>
+        <div className="flex items-center gap-4">
+          <span className="wc-live hidden sm:inline-flex">
+            <span className="wc-dot wc-dot--pulse" aria-hidden="true"></span>
             Live chain data
           </span>
           <button
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-obsidian-900 border border-white/10 text-slate-200 hover:text-mint hover:border-mint/40 transition-all shadow-sm active:scale-95 group"
+            className="wc-btn wc-btn--secondary"
             onClick={handleRefresh}
             disabled={refreshing}
           >
-            <svg
-              className={`w-3.5 h-3.5 text-slate-400 group-hover:text-mint transition-transform duration-700 ${
+            <RefreshCw
+              className={`transition-transform duration-700 ${
                 refreshing ? "animate-spin" : ""
               }`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2.5"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              ></path>
-            </svg>
+              aria-hidden="true"
+            />
             <span>Refresh</span>
           </button>
         </div>
       </section>
 
-      {/* BEGIN: Top Overview Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="wc-grid">
         {/* Card 1: Signer Wallet (Connected EOA) */}
-        <div className="w-full p-5 sm:p-6 bg-[#16171a] border border-white/10 rounded-3xl shadow-2xl text-white font-sans relative group transition-all duration-300 hover:border-[#00f59b] hover:shadow-[0_0_24px_rgba(0,245,155,0.15)]">
-          <div className="absolute -right-12 -top-12 w-36 h-36 bg-slate-700/10 rounded-full blur-2xl pointer-events-none group-hover:bg-mint/5 transition-all"></div>
-
+        <GlassCard tilt className="wc-col-6 flex flex-col">
           {/* Header */}
-          <div className="flex items-center justify-between mb-6 border-b border-white/5 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-obsidian-900 border border-white/10 flex items-center justify-center text-slate-300">
-                <Wallet size={20} />
-              </div>
-              <h2 className="text-lg font-bold tracking-tight text-white">
+          <div className="wc-card-head">
+            <div className="wc-card-head__title">
+              <IconTile icon={Wallet} />
+              <h2>
                 Signer Wallet
               </h2>
             </div>
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <Chip tone="success" dot pulse>
               Connected
-            </span>
+            </Chip>
           </div>
 
           {/* 2x2 Currency Grid */}
-          <div className="grid grid-cols-2 gap-3.5 mb-5">
+          <div className="grid grid-cols-2 gap-3">
             {/* ETH Card */}
-            <div className="group relative p-4 rounded-2xl transition-all duration-200 bg-[#1b1c20] hover:bg-[#1f2025] border border-white/5 hover:border-white/10">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-lg w-7 h-7 rounded-full bg-neutral-800 flex items-center justify-center border border-white/10 overflow-hidden shadow-inner font-bold text-white text-[10px]">
-                    Ξ
-                  </span>
-                  <span className="text-sm font-semibold text-neutral-200 tracking-wide uppercase">
-                    {nativeToken}
-                  </span>
-                </div>
+            <div className="wc-tile">
+              <div className="flex items-center justify-between mb-1">
+                <span className="wc-label uppercase tracking-wide">
+                  {nativeToken}
+                </span>
                 <button
                   type="button"
-                  className="p-1 -mr-1 rounded-lg text-neutral-500 hover:text-neutral-300 hover:bg-white/5 transition"
+                  className="wc-copy-btn"
                 >
                   <MoreVertical className="w-4 h-4" />
                 </button>
               </div>
-              <div className="mb-1">
-                <span className="text-lg font-bold tracking-tight text-white font-mono">
-                  {eoaETH.toFixed(4)}
-                </span>
+              <div className="wc-amount wc-num">
+                {eoaETH.toFixed(4)}
               </div>
-              <p className="text-[11px] text-neutral-400 leading-tight mb-3">
-                ≈ {fmtUsdShort(eoaETH * ethPrice)}
+              <p className="text-[11.5px] wc-muted leading-snug mt-1">
+                ≈ {fmtUsdShort(eoaETH * ethPrice)} · <span>Native Asset</span>
               </p>
-              <div className="flex items-center">
-                <span className="text-xs font-semibold text-neutral-500">
-                  Native Asset
-                </span>
-              </div>
             </div>
 
             {/* USDC Card */}
-            <div className="group relative p-4 rounded-2xl transition-all duration-200 bg-[#1b1c20] hover:bg-[#1f2025] border border-white/5 hover:border-white/10">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-lg w-7 h-7 rounded-full bg-neutral-800 flex items-center justify-center border border-white/10 overflow-hidden shadow-inner font-bold text-blue-400 text-[10px]">
-                    $
-                  </span>
-                  <span className="text-sm font-semibold text-neutral-200 tracking-wide">
-                    USDC
-                  </span>
-                </div>
+            <div className="wc-tile">
+              <div className="flex items-center justify-between mb-1">
+                <span className="wc-label tracking-wide">
+                  USDC
+                </span>
                 <button
                   type="button"
-                  className="p-1 -mr-1 rounded-lg text-neutral-500 hover:text-neutral-300 hover:bg-white/5 transition"
+                  className="wc-copy-btn"
                 >
                   <MoreVertical className="w-4 h-4" />
                 </button>
               </div>
-              <div className="mb-1">
-                <span className="text-lg font-bold tracking-tight text-white font-mono">
-                  {eoaUSDC.toFixed(2)}
-                </span>
+              <div className="wc-amount wc-num">
+                {eoaUSDC.toFixed(2)}
               </div>
-              <p className="text-[11px] text-neutral-400 leading-tight mb-3">
-                {fmtUsdShort(eoaUSDC)}
+              <p className="text-[11.5px] wc-muted leading-snug mt-1">
+                {fmtUsdShort(eoaUSDC)} · <span>ERC20 Token</span>
               </p>
-              <div className="flex items-center">
-                <span className="text-xs font-semibold text-neutral-500">
-                  ERC20 Token
-                </span>
-              </div>
             </div>
           </div>
 
           {/* Footer Info */}
-          <div className="pt-4 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-neutral-400">
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-neutral-500" />
-              <span className="font-mono text-xs font-medium text-slate-300">
+          <div className="mt-auto pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs wc-muted wc-mono">
+            <div className="flex items-center gap-1.5">
+              <span className="wc-text">
                 {shortenAddress(eoaAddress)}
               </span>
               <button
-                className="text-slate-500 hover:text-mint"
+                className="wc-copy-btn"
                 onClick={() => {
                   navigator.clipboard.writeText(eoaAddress);
                   toast.success("Signer EOA Copied!");
                 }}
               >
-                <Copy size={12} />
+                <Copy size={13} />
               </button>
             </div>
-            <span className="text-neutral-300 font-medium font-mono">
+            <span className="wc-text">
               Est. ~{fmtUsdShort(eoaValueUsd)}
             </span>
           </div>
-        </div>
+        </GlassCard>
 
         {/* Card 2: Smart Vault */}
-        <div
-          className={`w-full p-5 sm:p-6 bg-[#16171a] border border-white/10 rounded-3xl shadow-2xl text-white font-sans relative transition-all duration-300 ${
+        <GlassCard
+          tilt
+          className={`wc-col-6 flex flex-col ${
             smartAccountAddress
-              ? "hover:border-[#00f59b] hover:shadow-[0_0_24px_rgba(0,245,155,0.15)] group"
+              ? ""
               : "opacity-80"
           }`}
         >
-          {smartAccountAddress && (
-            <div className="absolute -right-12 -top-12 w-36 h-36 bg-mint/10 rounded-full blur-2xl pointer-events-none group-hover:bg-mint/15 transition-all"></div>
-          )}
-
           {/* Header */}
-          <div className="flex flex-wrap items-center justify-between mb-6 border-b border-white/5 pb-4 gap-2">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-mint/15 border border-mint/40 flex items-center justify-center text-mint shadow-mint-sm">
-                <Box size={20} />
-              </div>
-              <h2 className="text-lg font-bold tracking-tight text-white">
+          <div className="wc-card-head flex-wrap">
+            <div className="wc-card-head__title">
+              <IconTile icon={Vault} />
+              <h2>
                 Smart Vault
               </h2>
             </div>
 
             {agentIsReady ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-mint/15 text-mint border border-mint/30">
-                <span className="w-1.5 h-1.5 rounded-full bg-mint animate-ping"></span>
+              <Chip tone="success" dot pulse>
                 <span>{smartStatusLabel}</span>
-              </div>
+              </Chip>
             ) : isCheckingAgentStatus ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-white/10">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+              <Chip tone="info" dot pulse>
                 <span>Checking Status</span>
-              </div>
+              </Chip>
             ) : (
               <button
-                className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-cyan-400 text-obsidian-950 border border-cyan-400 hover:bg-cyan-300 transition-colors"
+                className="wc-btn wc-btn--sm"
                 onClick={handleActivateAgenticAI}
               >
                 {smartAccountStatus === "predicted"
@@ -607,85 +563,61 @@ function ConnectedDashboard() {
 
           {/* Inner Content based on Deployment */}
           {isSmartAccountDeployed ? (
-            <div className="grid grid-cols-2 gap-3.5 mb-5">
+            <div className="grid grid-cols-2 gap-3">
               {/* ETH Card */}
-              <div className="group relative p-4 rounded-2xl transition-all duration-200 bg-[#1b1c20] hover:bg-[#1f2025] border border-white/5 hover:border-white/10">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg w-7 h-7 rounded-full bg-neutral-800 flex items-center justify-center border border-white/10 overflow-hidden shadow-inner font-bold text-white text-[10px]">
-                      Ξ
-                    </span>
-                    <span className="text-sm font-semibold text-neutral-200 tracking-wide uppercase">
-                      {nativeToken}
-                    </span>
-                  </div>
+              <div className="wc-tile">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="wc-label uppercase tracking-wide">
+                    {nativeToken}
+                  </span>
                   <button
                     type="button"
-                    className="p-1 -mr-1 rounded-lg text-neutral-500 hover:text-neutral-300 hover:bg-white/5 transition"
+                    className="wc-copy-btn"
                   >
                     <MoreVertical className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="mb-1">
-                  <span className="text-lg font-bold tracking-tight text-white font-mono">
-                    {saETH.toFixed(4)}
-                  </span>
+                <div className="wc-amount wc-num">
+                  {saETH.toFixed(4)}
                 </div>
-                <p className="text-[11px] text-neutral-400 leading-tight mb-3">
-                  ≈ {fmtUsdShort(saETH * ethPrice)}
+                <p className="text-[11.5px] wc-muted leading-snug mt-1">
+                  ≈ {fmtUsdShort(saETH * ethPrice)} · <span>Native Asset</span>
                 </p>
-                <div className="flex items-center">
-                  <span className="text-xs font-semibold text-neutral-500">
-                    Native Asset
-                  </span>
-                </div>
               </div>
 
               {/* USDC Card */}
-              <div className="group relative p-4 rounded-2xl transition-all duration-200 bg-[#1b1c20] hover:bg-[#1f2025] border border-white/5 hover:border-white/10">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg w-7 h-7 rounded-full bg-neutral-800 flex items-center justify-center border border-white/10 overflow-hidden shadow-inner font-bold text-blue-400 text-[10px]">
-                      $
-                    </span>
-                    <span className="text-sm font-semibold text-neutral-200 tracking-wide">
-                      USDC
-                    </span>
-                  </div>
+              <div className="wc-tile">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="wc-label tracking-wide">
+                    USDC
+                  </span>
                   <button
                     type="button"
-                    className="p-1 -mr-1 rounded-lg text-neutral-500 hover:text-neutral-300 hover:bg-white/5 transition"
+                    className="wc-copy-btn"
                   >
                     <MoreVertical className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="mb-1">
-                  <span className="text-lg font-bold tracking-tight text-white font-mono">
-                    {saUSDC.toFixed(2)}
-                  </span>
+                <div className="wc-amount wc-num">
+                  {saUSDC.toFixed(2)}
                 </div>
-                <p className="text-[11px] text-neutral-400 leading-tight mb-3">
-                  {fmtUsdShort(saUSDC)}
+                <p className="text-[11.5px] wc-muted leading-snug mt-1">
+                  {fmtUsdShort(saUSDC)} · <span>ERC20 Token</span>
                 </p>
-                <div className="flex items-center">
-                  <span className="text-xs font-semibold text-neutral-500">
-                    ERC20 Token
-                  </span>
-                </div>
               </div>
             </div>
           ) : (
-            <div className="mb-5 p-4 rounded-2xl border border-white/5 bg-[#1b1c20]">
-              <p className="text-sm text-slate-400 mb-2">
+            <div className="wc-tile">
+              <p className="text-sm wc-muted mb-2">
                 Predicted address. Fund it with {nativeToken} to pre-load gas,
                 then activate.
               </p>
               {saETH > 0 && (
                 <div className="mt-2">
-                  <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">
+                  <div className="wc-label uppercase tracking-wider mb-1">
                     {nativeToken} (pre-funded)
                   </div>
-                  <div className="font-bold text-lg text-mint">
+                  <div className="wc-amount wc-num">
                     {saETH.toFixed(4)}
                   </div>
                 </div>
@@ -694,90 +626,85 @@ function ConnectedDashboard() {
           )}
 
           {/* Footer Info */}
-          <div className="pt-4 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-neutral-400">
-            <div className="flex items-center gap-2 mt-0.5 min-w-0">
+          <div className="mt-auto pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs wc-muted wc-mono">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  agentIsReady ? "bg-emerald-400 animate-pulse" : "bg-slate-600"
+                className={`wc-dot ${
+                  agentIsReady ? "wc-dot--pulse" : "wc-dot--muted"
                 }`}
+                aria-hidden="true"
               ></span>
               {smartAccountAddress ? (
                 <>
-                  <span className="font-mono text-xs font-medium text-slate-300 truncate">
+                  <span className="wc-text truncate">
                     {shortenAddress(smartAccountAddress)}
                   </span>
                   <button
-                    className="text-slate-500 hover:text-mint shrink-0"
+                    className="wc-copy-btn"
                     onClick={() => {
                       navigator.clipboard.writeText(smartAccountAddress);
                       toast.success("Smart Vault Address Copied!");
                     }}
                   >
-                    <Copy size={12} />
+                    <Copy size={13} />
                   </button>
                 </>
               ) : (
-                <span className="text-slate-500">Loading...</span>
+                <span className="wc-skeleton inline-block px-2 text-transparent">Loading...</span>
               )}
             </div>
-            <span className="text-neutral-300 font-medium font-mono shrink-0">
+            <span className="wc-text shrink-0">
               Est. ~{fmtUsdShort(smartValueUsd)}
             </span>
           </div>
-        </div>
-      </section>
+        </GlassCard>
 
-      <section className="wallet-card p-4 sm:p-5 relative overflow-hidden transition-all duration-300 hover:border-[#00f59b] hover:shadow-[0_0_24px_rgba(0,245,155,0.15)] group">
-        <div className="absolute inset-y-0 left-0 w-1 bg-mint"></div>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pl-2">
-          <div className="flex items-start gap-4 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-mint/10 border border-mint/30 text-mint grid place-items-center flex-shrink-0">
-              <Activity size={18} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className="px-2 py-0.5 rounded bg-mint/15 text-mint text-[10px] font-mono font-bold uppercase tracking-wider">
+        <GlassCard className="wc-col-12 wc-policy">
+          <div className="wc-policy__body">
+            <div className="flex items-center gap-4 min-w-0">
+              <IconTile icon={ShieldCheck} />
+              <div className="min-w-0">
+                <span className="wc-eyebrow mb-1">
                   Non-custodial Policy
                 </span>
-                <h2 className="text-sm sm:text-base font-bold text-white">
+                <h2 className="wc-h2 mb-1">
                   AI Agent Policy & Access Control
                 </h2>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-4xl">
-                Your smart account keeps custody. Session-key automation only
-                uses the scoped permissions already managed by this platform.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-mono text-slate-500">
-                <span>Enforced via ERC-7579 scoped Session Key Validator</span>
-                <span>On-chain non-custodial architecture</span>
+                <p className="text-[13.5px] wc-muted leading-relaxed max-w-4xl">
+                  Your smart account keeps custody. Session-key automation only
+                  uses the scoped permissions already managed by this platform.
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] wc-mono wc-brand-ink">
+                  <span>Enforced via ERC-7579 scoped Session Key Validator</span>
+                  <span aria-hidden="true">·</span>
+                  <span>On-chain non-custodial architecture</span>
+                </div>
               </div>
             </div>
+            {agentIsReady ? (
+              <button
+                className="wc-chip wc-chip--success"
+                onClick={() => setCurrentView("chatbot")}
+              >
+                <span className="wc-dot wc-dot--pulse" aria-hidden="true"></span>
+                Agent Active
+              </button>
+            ) : (
+              <button
+                className="wc-btn"
+                onClick={handleActivateAgenticAI}
+              >
+                Activate Agent
+                <ChevronRight size={16} />
+              </button>
+            )}
           </div>
-          {agentIsReady ? (
-            <button
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold bg-mint/10 text-mint border border-mint/30 hover:bg-mint/15 transition-all"
-              onClick={() => setCurrentView("chatbot")}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-mint animate-pulse"></span>
-              Agent Active
-            </button>
-          ) : (
-            <button
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold bg-mint text-obsidian-950 hover:bg-mint-400 transition-all"
-              onClick={handleActivateAgenticAI}
-            >
-              Activate Agent
-              <ChevronRight size={14} />
-            </button>
-          )}
-        </div>
-      </section>
+        </GlassCard>
 
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
         <SmartVaultPortfolioWidget />
         <ChainlinkPricesWidget />
         <AaveV3Widget />
-      </section>
+      </div>
 
       {/* ── Quick Swap Modal ────────────────────────────── */}
       {showSwapModal &&
@@ -788,7 +715,7 @@ function ConnectedDashboard() {
               setShowSellDropdown(false);
               setShowBuyDropdown(false);
             }}
-            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-obsidian-950/80 backdrop-blur-md"
+            className="wc-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4"
           >
             <div
               onClick={(e) => {
@@ -797,22 +724,22 @@ function ConnectedDashboard() {
                 setShowSellDropdown(false);
                 setShowBuyDropdown(false);
               }}
-              className="w-full max-w-[440px] bg-obsidian-900 border border-white/10 rounded-[24px] p-4 shadow-card-glass relative"
+              className="wc-dialog w-full max-w-[440px] p-4"
             >
               {/* Modal Header */}
               <div className="flex items-center justify-between pb-4 px-2">
-                <div className="text-lg font-bold text-white">Swap</div>
+                <div className="wc-h2 text-lg">Swap</div>
                 <button
                   onClick={() => setShowSwapModal(false)}
-                  className="text-slate-400 hover:text-white transition-colors"
+                  className="wc-copy-btn !w-9 !h-9"
                 >
                   <XCircle size={22} />
                 </button>
               </div>
 
               {/* Sell Card */}
-              <div className="bg-obsidian-850 rounded-[20px] p-4 relative border border-white/5">
-                <div className="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-2">
+              <div className="wc-swap__box relative">
+                <div className="wc-label uppercase tracking-wider mb-2">
                   Sell
                 </div>
                 <div className="flex items-center justify-between">
@@ -821,7 +748,7 @@ function ConnectedDashboard() {
                     placeholder="0"
                     value={swapAmount}
                     onChange={(e) => setSwapAmount(e.target.value)}
-                    className="border-none bg-transparent outline-none text-3xl font-mono font-bold text-white w-full p-0 focus:ring-0 placeholder-slate-700"
+                    className="wc-swap__amount"
                   />
 
                   <div className="relative z-20">
@@ -831,7 +758,7 @@ function ConnectedDashboard() {
                         setShowSellDropdown(!showSellDropdown);
                         setShowBuyDropdown(false);
                       }}
-                      className="flex items-center gap-1.5 bg-obsidian-950 rounded-full py-1 pr-2.5 pl-1 border border-white/10 hover:border-mint/30 transition-all shadow-sm"
+                      className="wc-swap__token"
                     >
                       <span className="w-6 h-6 rounded-full bg-[#627EEA] grid place-items-center">
                         <svg viewBox="0 0 32 32" width="14" height="14">
@@ -866,16 +793,16 @@ function ConnectedDashboard() {
                           />
                         </svg>
                       </span>
-                      <span className="text-sm font-bold text-white">
+                      <span>
                         {nativeToken}
                       </span>
-                      <ChevronDown size={14} className="text-slate-500" />
+                      <ChevronDown size={14} className="wc-muted" />
                     </button>
 
                     {/* Sell Dropdown */}
                     {showSellDropdown && (
-                      <div className="absolute top-full right-0 mt-2 bg-obsidian-900 border border-white/10 rounded-xl p-2 w-[220px] shadow-card-glass z-30">
-                        <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 cursor-pointer hover:bg-white/10 transition-colors">
+                      <div className="wc-swap__menu">
+                        <div className="flex items-center gap-2 p-2 rounded-lg cursor-pointer wc-text hover:bg-[color:var(--brand-hover)] transition-colors">
                           <span className="w-6 h-6 rounded-full bg-[#627EEA] grid place-items-center">
                             <svg viewBox="0 0 32 32" width="14" height="14">
                               <path
@@ -889,37 +816,37 @@ function ConnectedDashboard() {
                               />
                             </svg>
                           </span>
-                          <span className="font-bold text-white">
+                          <span className="font-bold">
                             {nativeToken}
                           </span>
                         </div>
-                        <div className="mt-2 pt-2 border-t border-white/5 text-center text-xs text-slate-500">
+                        <div className="mt-2 pt-2 border-t border-[color:var(--hairline)] text-center text-xs wc-muted">
                           More currencies coming soon
                         </div>
                       </div>
                     )}
                   </div>
                 </div>
-                <div className="text-xs text-slate-500 font-mono mt-1">
+                <div className="text-xs wc-muted wc-mono mt-1">
                   ${(parseFloat(swapAmount || 0) * ethPrice).toFixed(2)}
                 </div>
               </div>
 
               {/* Overlapping Arrow */}
               <div className="h-1 flex justify-center relative z-10">
-                <div className="absolute -top-4 w-9 h-9 bg-obsidian-950 rounded-xl grid place-items-center border-[4px] border-obsidian-900 text-slate-400">
+                <div className="wc-swap__arrow">
                   <ArrowDown size={14} />
                 </div>
               </div>
 
               {/* Buy Card */}
-              <div className="bg-obsidian-850 rounded-[20px] p-4 relative border border-white/5">
-                <div className="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-2">
+              <div className="wc-swap__box relative">
+                <div className="wc-label uppercase tracking-wider mb-2">
                   Buy
                 </div>
                 <div className="flex items-center justify-between">
                   {isEstimatingOutput ? (
-                    <div className="text-3xl font-mono font-bold text-slate-700 animate-pulse">
+                    <div className="wc-skeleton text-3xl font-mono font-bold text-transparent px-2">
                       ...
                     </div>
                   ) : (
@@ -927,7 +854,7 @@ function ConnectedDashboard() {
                       type="number"
                       readOnly
                       value={parseFloat(estimatedUsdcOutput || 0).toFixed(2)}
-                      className="border-none bg-transparent outline-none text-3xl font-mono font-bold text-white w-full p-0 focus:ring-0"
+                      className="wc-swap__amount"
                     />
                   )}
 
@@ -938,7 +865,7 @@ function ConnectedDashboard() {
                         setShowBuyDropdown(!showBuyDropdown);
                         setShowSellDropdown(false);
                       }}
-                      className="flex items-center gap-1.5 bg-obsidian-950 rounded-full py-1 pr-2.5 pl-1 border border-white/10 hover:border-cyan-400/30 transition-all shadow-sm"
+                      className="wc-swap__token"
                     >
                       <span className="w-6 h-6 rounded-full bg-[#2775CA] grid place-items-center">
                         <svg viewBox="0 0 32 32" width="14" height="14">
@@ -955,14 +882,14 @@ function ConnectedDashboard() {
                           />
                         </svg>
                       </span>
-                      <span className="text-sm font-bold text-white">USDC</span>
-                      <ChevronDown size={14} className="text-slate-500" />
+                      <span>USDC</span>
+                      <ChevronDown size={14} className="wc-muted" />
                     </button>
 
                     {/* Buy Dropdown */}
                     {showBuyDropdown && (
-                      <div className="absolute top-full right-0 mt-2 bg-obsidian-900 border border-white/10 rounded-xl p-2 w-[220px] shadow-card-glass z-30">
-                        <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 cursor-pointer hover:bg-white/10 transition-colors">
+                      <div className="wc-swap__menu">
+                        <div className="flex items-center gap-2 p-2 rounded-lg cursor-pointer wc-text hover:bg-[color:var(--brand-hover)] transition-colors">
                           <span className="w-6 h-6 rounded-full bg-[#2775CA] grid place-items-center">
                             <svg viewBox="0 0 32 32" width="14" height="14">
                               <path
@@ -971,38 +898,38 @@ function ConnectedDashboard() {
                               />
                             </svg>
                           </span>
-                          <span className="font-bold text-white">USDC</span>
+                          <span className="font-bold">USDC</span>
                         </div>
-                        <div className="mt-2 pt-2 border-t border-white/5 text-center text-xs text-slate-500">
+                        <div className="mt-2 pt-2 border-t border-[color:var(--hairline)] text-center text-xs wc-muted">
                           More currencies coming soon
                         </div>
                       </div>
                     )}
                   </div>
                 </div>
-                <div className="text-xs text-slate-500 font-mono mt-1">
+                <div className="text-xs wc-muted wc-mono mt-1">
                   ≈ ${parseFloat(estimatedUsdcOutput || 0).toFixed(2)}
                 </div>
               </div>
 
               {/* Paymaster Toggle */}
-              <div className="flex flex-col gap-2 my-4 p-3 bg-mint/5 rounded-xl border border-mint/20">
+              <div className="wc-alert flex-col !items-stretch gap-2 my-4 !font-medium">
                 <div className="flex items-center gap-2.5">
                   <input
                     type="checkbox"
                     id="pmSwapModalToggle"
                     checked={usePmForSwap}
                     onChange={(e) => setUsePmForSwap(e.target.checked)}
-                    className="accent-mint w-4 h-4 rounded border-white/10 bg-obsidian-950 text-mint focus:ring-mint focus:ring-offset-obsidian-900 cursor-pointer"
+                    className="w-4 h-4 rounded cursor-pointer accent-[color:var(--brand-fill)]"
                   />
                   <label
                     htmlFor="pmSwapModalToggle"
-                    className="text-sm text-slate-200 cursor-pointer flex-1 font-semibold"
+                    className="text-sm wc-text cursor-pointer flex-1 font-semibold"
                   >
                     Sponsor gas with Paymaster
                   </label>
                   <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-mint/20 text-mint border border-mint/30 transition-opacity ${
+                    className={`wc-chip wc-chip--brand wc-chip--mono transition-opacity ${
                       usePmForSwap ? "opacity-100" : "opacity-0"
                     }`}
                   >
@@ -1011,9 +938,9 @@ function ConnectedDashboard() {
                 </div>
                 {usePmForSwap && (
                   <div className="flex items-center gap-2.5 pl-7 mt-1">
-                    <label className="text-xs text-slate-400">Gas Token</label>
+                    <label className="text-xs wc-muted">Gas Token</label>
                     <select
-                      className="bg-obsidian-950 border border-white/10 rounded-lg py-1 px-2 text-xs text-slate-200 outline-none focus:border-mint/50"
+                      className="wc-select !min-h-0 !py-1.5 !pl-3 !w-auto text-xs"
                       value={selectedGasToken}
                       onChange={(e) => setSelectedGasToken(e.target.value)}
                     >
@@ -1029,7 +956,7 @@ function ConnectedDashboard() {
 
               {/* Swap CTA */}
               <button
-                className="w-full font-bold text-lg py-3.5 rounded-xl transition-all shadow-[0_0_15px_-3px_rgba(0,245,155,0.3)] bg-mint text-obsidian-950 hover:bg-mint-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="wc-btn wc-btn--block !text-lg !py-3.5"
                 onClick={async () => {
                   await handleQuickSwap();
                   if (!swapping) {
@@ -1042,7 +969,7 @@ function ConnectedDashboard() {
               >
                 {swapping ? "Swapping..." : "Swap"}
               </button>
-              <div className="text-center mt-3 text-xs text-slate-500 font-mono">
+              <div className="text-center mt-3 text-xs wc-muted wc-mono">
                 Via Smart Account → Uniswap V3 Router
               </div>
             </div>

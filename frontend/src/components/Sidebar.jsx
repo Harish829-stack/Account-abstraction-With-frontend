@@ -6,7 +6,8 @@ import WalletCopilotLogo from './WalletCopilotLogo';
 
 // Same item behaviour as the former top navigation: same views, labels, order,
 // disabled rule, badge and click handling (preventDefault, then setCurrentView).
-function NavItem({ viewId, icon: Icon, label, disabled = false, badge = "", currentView, setCurrentView }) {
+function NavItem({ viewId, icon, label, disabled = false, badge = "", currentView, setCurrentView }) {
+  const Icon = icon;
   const isActive = currentView === viewId;
 
   return (

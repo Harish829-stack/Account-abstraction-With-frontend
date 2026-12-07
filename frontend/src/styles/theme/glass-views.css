@@ -1,0 +1,222 @@
+/* ==========================================================================
+   Wallet Copilot · per-tab glass details (Dashboard, Gas Sponsorship,
+   UserOp History, Mint USDC). Tokens only.
+   ========================================================================== */
+
+/* ---------- Dashboard ------------------------------------------------------- */
+.wc-policy {
+  padding-left: 30px;
+}
+
+.wc-policy::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 5px;
+  border-radius: 0 5px 5px 0;
+  background: var(--brand-gradient-wide-v);
+  box-shadow: var(--glow-sm);
+}
+
+/* Donut: coloured drop shadow + glossy highlight arc, frosted centre. */
+.wc-donut {
+  filter: drop-shadow(0 10px 16px color-mix(in srgb, var(--brand-deep) 26%, transparent));
+}
+
+.wc-donut::after,
+.wc-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 28% 22%, rgba(255, 255, 255, 0.6), transparent 38%);
+  pointer-events: none;
+}
+
+.wc-donut__hole {
+  inset: 22px;
+  border-radius: 50%;
+  background: var(--glass-solid);
+  box-shadow: var(--inset-input), var(--edge-light);
+  padding: 0 10px;
+}
+
+.wc-ring {
+  filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--brand-deep) 24%, transparent));
+}
+
+.wc-sparkline {
+  filter: drop-shadow(0 6px 8px color-mix(in srgb, var(--brand-deep) 22%, transparent));
+}
+
+.wc-progress > .wc-progress__fill--alt {
+  background: color-mix(in srgb, var(--brand-amber) 55%, white);
+  box-shadow: none;
+  border-radius: 0 9px 9px 0;
+}
+
+/* ---------- Quick swap modal (portalled) ------------------------------------- */
+.wc-swap__box {
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-1);
+}
+
+.wc-swap__amount {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  font: 700 30px/1.2 var(--font-code);
+  color: var(--text);
+}
+
+.wc-swap__amount:focus {
+  box-shadow: none;
+  outline: none;
+}
+
+.wc-swap__token {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--r-pill);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--glass-solid);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-1);
+}
+
+.wc-swap__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  width: 220px;
+  padding: 8px;
+  border-radius: var(--r-tile);
+  background: var(--glass-solid);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-3);
+  z-index: 30;
+}
+
+.wc-swap__arrow {
+  position: absolute;
+  top: -16px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--brand-ink);
+  background: var(--glass-solid);
+  border: 4px solid var(--glass-solid);
+  box-shadow: var(--elev-2);
+}
+
+/* ---------- Page header used by Gas Sponsorship / Mint / History ------------------ */
+.wc-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wc-hero-note {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.wc-hero-note p {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.wc-hero-note strong,
+.wc-hero-note .wc-em {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wc-hero-note .wc-em-brand {
+  color: var(--brand-ink);
+  font-weight: 600;
+  font-family: var(--font-code);
+}
+
+.wc-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: var(--r-tile);
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-1);
+}
+
+/* ---------- UserOp History ---------------------------------------------------------- */
+.wc-op-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: var(--r-tile);
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-1);
+  transition: transform var(--t-base) ease-out, box-shadow var(--t-base) ease-out;
+}
+
+.wc-op-row:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--elev-2);
+}
+
+.wc-hash {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px 4px 10px;
+  border-radius: 10px;
+  background: var(--brand-tint);
+  border: 1px solid var(--brand-edge);
+  font: 500 12px/1.3 var(--font-code);
+  color: var(--text);
+}
+
+@media (max-width: 767px) {
+  .wc-op-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-op-row { transition: none; }
+  .wc-op-row:hover { transform: none; }
+}
+
+.wc-policy__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.wc-policy__body > :first-child {
+  flex: 1 1 520px;
+}
