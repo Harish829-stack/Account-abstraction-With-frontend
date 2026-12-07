@@ -760,7 +760,7 @@ function ConnectedDashboard() {
                       }}
                       className="wc-swap__token"
                     >
-                      <span className="w-6 h-6 rounded-full bg-[#627EEA] grid place-items-center">
+                      <span className="w-6 h-6 rounded-full bg-[image:var(--brand-gradient-diag)] grid place-items-center">
                         <svg viewBox="0 0 32 32" width="14" height="14">
                           <path
                             d="M15.925 23.969L15.875 24.02l-9.819-5.799L15.925 32l9.897-13.78-9.897 5.749z"
@@ -803,7 +803,7 @@ function ConnectedDashboard() {
                     {showSellDropdown && (
                       <div className="wc-swap__menu">
                         <div className="flex items-center gap-2 p-2 rounded-lg cursor-pointer wc-text hover:bg-[color:var(--brand-hover)] transition-colors">
-                          <span className="w-6 h-6 rounded-full bg-[#627EEA] grid place-items-center">
+                          <span className="w-6 h-6 rounded-full bg-[image:var(--brand-gradient-diag)] grid place-items-center">
                             <svg viewBox="0 0 32 32" width="14" height="14">
                               <path
                                 d="M15.925 0L6.056 16.485l9.869 4.373V0z"
@@ -867,7 +867,7 @@ function ConnectedDashboard() {
                       }}
                       className="wc-swap__token"
                     >
-                      <span className="w-6 h-6 rounded-full bg-[#2775CA] grid place-items-center">
+                      <span className="w-6 h-6 rounded-full bg-[color:var(--info-ink)] grid place-items-center">
                         <svg viewBox="0 0 32 32" width="14" height="14">
                           <circle
                             cx="16"
@@ -890,7 +890,7 @@ function ConnectedDashboard() {
                     {showBuyDropdown && (
                       <div className="wc-swap__menu">
                         <div className="flex items-center gap-2 p-2 rounded-lg cursor-pointer wc-text hover:bg-[color:var(--brand-hover)] transition-colors">
-                          <span className="w-6 h-6 rounded-full bg-[#2775CA] grid place-items-center">
+                          <span className="w-6 h-6 rounded-full bg-[color:var(--info-ink)] grid place-items-center">
                             <svg viewBox="0 0 32 32" width="14" height="14">
                               <path
                                 d="M20.25 18.91c0-1.84-1.25-2.73-3.92-3.14-1.92-.3-2.31-.77-2.31-1.5 0-.74.67-1.35 2-1.35 1.25 0 2.22.42 2.65.88l1.35-2.07c-.77-.77-2-1.35-3.35-1.5v-2.7h-2.31v2.7c-2 .23-3.65 1.42-3.65 3.35 0 1.92 1.42 2.65 3.85 3.08 2 .35 2.38.92 2.38 1.62 0 .88-.81 1.46-2.08 1.46-1.54 0-2.81-.62-3.42-1.23l-1.42 2.15c.88.92 2.31 1.65 3.96 1.88v2.73h2.31v-2.73c2.08-.27 3.96-1.5 3.96-3.65z"
