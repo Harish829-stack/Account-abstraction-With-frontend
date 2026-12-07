@@ -11,18 +11,18 @@
    ========================================================================== */
 
 /* ---------- Page canvas -------------------------------------------------- */
-html:has(.wc-shell) {
+html:has(.wc-shell, .wc-landing) {
   background: linear-gradient(160deg, var(--bg) 0%, var(--bg-tint) 100%);
   background-color: var(--bg);
 }
 
-html:has(.wc-shell) body {
+html:has(.wc-shell, .wc-landing) body {
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
 }
 
-html:has(.wc-shell) ::selection {
+html:has(.wc-shell, .wc-landing) ::selection {
   background: var(--brand-tint);
   color: var(--text);
 }

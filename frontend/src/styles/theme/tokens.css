@@ -2,13 +2,13 @@
    Wallet Copilot · Peach Sunrise design tokens
    --------------------------------------------------------------------------
    Single source of truth for colour, glass, elevation, radius and motion in
-   the connected app. Tokens are scoped to documents that render the app shell
-   (`.wc-shell`), so the public landing page keeps its own theme untouched.
+   the connected app (`.wc-shell`) and the public landing page (`.wc-landing`).
+   Scoping to those roots keeps any other legacy page on its own theme.
    Portalled UI (modals, toasts, confirm dialogs) inherits them from <html>.
    No other stylesheet in the glass layer may hard-code a colour.
    ========================================================================== */
 
-html:has(.wc-shell) {
+html:has(.wc-shell, .wc-landing) {
   /* Density: 65% lighter than the first pass (chosen 2026-12-07), between preview C and D, filled brand pills kept. */
   /* Surfaces and brand ----------------------------------------------------- */
   --bg: #FFFBF8;

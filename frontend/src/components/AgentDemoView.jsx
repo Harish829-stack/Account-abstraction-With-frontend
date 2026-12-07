@@ -1,6 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import SafeMarkdown from './SafeMarkdown';
 import { useConfirmDialog } from './ConfirmDialog';
+import { Send, ArrowLeftRight, Coins } from 'lucide-react';
+
+// Display icons for the demo capabilities (replace the emoji glyphs; scope data unchanged).
+const SCOPE_ICONS = { native: Send, uniswap: ArrowLeftRight, erc20: Coins };
 
 /* ---------- icons ---------- */
 const BotIcon = ({ size = 16 }) => (
@@ -159,7 +163,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
                 </div>
                 <div>
                   <div className="agent-scope-name">
-                    <span>{s.emoji}</span> 
+                    <span className="agent-scope-icon" aria-hidden="true">{(() => { const ScopeIcon = SCOPE_ICONS[s.id] || Coins; return <ScopeIcon size={15} />; })()}</span> 
                     <span>{s.name}</span>
                   </div>
                   <div className="agent-scope-desc">{s.desc}</div>

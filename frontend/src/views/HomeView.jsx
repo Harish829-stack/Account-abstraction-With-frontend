@@ -51,7 +51,25 @@ import {
   MoreVertical,
   Vault,
   ShieldCheck,
+  Layers,
+  Boxes,
+  KeyRound,
+  Workflow,
+  Repeat,
+  Landmark,
+  Link,
+  Send,
+  Bot,
+  Coins,
+  History,
+  Plus,
+  Network,
+  ScrollText,
+  CalendarClock,
+  Sparkles,
+  MousePointer2,
 } from "lucide-react";
+import WalletCopilotLogo from "../components/WalletCopilotLogo";
 
 import {
   SmartVaultPortfolioWidget,
@@ -981,6 +999,18 @@ function ConnectedDashboard() {
 }
 
 // ─── Landing (Not Connected) ──────────────────────────────────────────────────
+// "Built with" strip: the protocols and standards this wallet is built on (text marks, no third-party logos).
+const STACK_TILES = [
+  [Layers, "ERC-4337"],
+  [Boxes, "ERC-7579 Modules"],
+  [KeyRound, "Smart Sessions"],
+  [Workflow, "Bundler + EntryPoint"],
+  [Fuel, "USDC Paymaster"],
+  [Repeat, "Uniswap V3"],
+  [Landmark, "Aave V3"],
+  [Link, "Chainlink Feeds"],
+];
+
 function LandingPage() {
   const { connectWallet, isConnecting } = useAppContext();
   const [mockPopupState, setMockPopupState] = useState("hidden"); // hidden, showing, signing, confirmed
@@ -1152,17 +1182,19 @@ function LandingPage() {
     }, 1500);
   };
 
+  const stackTiles = STACK_TILES;
+
   return (
-    <div className="new-landing-wrap animate-fade-in relative">
-      {/* Mock MetaMask Popup */}
+    <div className="wc-landing lp animate-fade-in">
+      {/* Mock wallet popup (unchanged states and handlers) */}
       {mockPopupState !== "hidden" && (
-        <div className="new-wallet-popover">
-          <div className="new-wallet-popover__top">
-            <div className="new-wallet-mark">M</div>
+        <div className="lp-popover" role="dialog" aria-label="Signature request">
+          <div className="lp-popover__top">
+            <div className="lp-popover__mark">M</div>
             <span>MetaMask</span>
           </div>
 
-          <div className="new-wallet-popover__body">
+          <div className="lp-popover__body">
             {mockPopupState === "showing" && (
               <>
                 <h3>Signature Request</h3>
@@ -1170,30 +1202,30 @@ function LandingPage() {
                   WalletCopilot is requesting a session key approval for the
                   demo move.
                 </p>
-                <div className="new-wallet-request">
+                <div className="lp-popover__request">
                   Action: Allow up to $1,000 daily spend
                   <br />
                   Target: 0x4a1…F2c9
                 </div>
-                <div className="new-wallet-actions">
-                  <button onClick={() => setMockPopupState("hidden")}>
+                <div className="lp-popover__actions">
+                  <button className="lp-btn lp-btn--ghost" onClick={() => setMockPopupState("hidden")}>
                     Reject
                   </button>
-                  <button onClick={handleMockSign}>Sign</button>
+                  <button className="lp-btn lp-btn--primary" onClick={handleMockSign}>Sign</button>
                 </div>
               </>
             )}
 
             {mockPopupState === "signing" && (
-              <div className="new-wallet-state">
+              <div className="lp-popover__state">
                 <div className="global-loader-spinner"></div>
                 <span>Signing approval...</span>
               </div>
             )}
 
             {mockPopupState === "confirmed" && (
-              <div className="new-wallet-state">
-                <div className="new-wallet-success">
+              <div className="lp-popover__state">
+                <div className="lp-popover__success">
                   <Check size={24} />
                 </div>
                 <span>Confirmed</span>
@@ -1202,35 +1234,26 @@ function LandingPage() {
           </div>
         </div>
       )}
-      <header className="new-header">
-        <div className="new-bar">
-          <a className="new-brand" href="#">
-            <span className="new-brand-mark" aria-hidden="true">
-              <span></span>
-              <span></span>
-              <span></span>
-            </span>
-            <span className="new-word">
-              wallet<span>copilot</span>
+
+      {/* ── Navigation ─────────────────────────────────────────────── */}
+      <header className="lp-nav">
+        <div className="lp-nav__bar lp-container">
+          <a className="lp-brand" href="#" aria-label="Wallet Copilot home">
+            <WalletCopilotLogo className="lp-brand__logo" />
+            <span className="lp-brand__word">
+              Wallet<span>Copilot</span>
             </span>
           </a>
-          <nav className="new-nav" aria-label="Landing navigation">
+          <nav className="lp-nav__links" aria-label="Landing navigation">
             <a href="#chains">Chains</a>
             <a href="#agent-demo">Agent Demo</a>
             <a href="#upcoming">Upcoming</a>
             <a href="#security">Security</a>
             <a href="#faq">FAQ</a>
           </nav>
-          <div className="new-header-actions">
+          <div className="lp-nav__actions">
             <button
-              className="new-icon-button"
-              type="button"
-              aria-label="Dark mode active"
-            >
-              <span aria-hidden="true">◐</span>
-            </button>
-            <button
-              className="new-btn new-btn-ghost"
+              className="lp-btn lp-btn--ghost"
               type="button"
               onClick={connectWallet}
               disabled={isConnecting}
@@ -1238,7 +1261,7 @@ function LandingPage() {
               Sign In
             </button>
             <button
-              className="new-btn new-btn-mint"
+              className="lp-btn lp-btn--primary"
               type="button"
               onClick={connectWallet}
               disabled={isConnecting}
@@ -1249,302 +1272,360 @@ function LandingPage() {
         </div>
       </header>
 
-      <main className="new-main-wrap">
-        <section className="new-hero" id="agent-demo">
-          <div className="new-phero-inner">
-            <div className="new-badge-row">
-              <a href="#security" className="new-badge">
+      <main>
+        {/* ── Hero ─────────────────────────────────────────────────── */}
+        <section className="lp-hero lp-container" id="agent-demo">
+          <div className="lp-hero__copy">
+            <div className="lp-badges">
+              <a href="#security" className="lp-badge">
                 MODULAR SMART ACCOUNTS <ArrowUpRight size={13} />
               </a>
-              <a href="#architecture" className="new-badge">
-                <span className="new-live-dot"></span> ERC-4337 + ERC-7579
+              <a href="#architecture" className="lp-badge">
+                <span className="lp-dot"></span> ERC-4337 + ERC-7579
               </a>
-              <a href="#agent-demo" className="new-badge">
-                <span className="new-live-pill">LIVE</span> AGENT DEMO
+              <a href="#agent-demo" className="lp-badge">
+                <span className="lp-badge__live">LIVE</span> AGENT DEMO
               </a>
             </div>
-            <h1>
+            <h1 className="lp-display">
               Say the move.
               <span> It handles the UserOp.</span>
             </h1>
-            <p className="new-lede">
+            <p className="lp-lede">
               A smart account wallet for the flows this platform already ships:
               deterministic account setup, session-key activation,
               paymaster-aware gas, USDC tools, swaps, Aave actions, portfolio
               widgets, and UserOperation history.
             </p>
-            <div className="new-cta-row">
+            <div className="lp-cta-row">
               <button
-                className="new-btn new-btn-mint"
+                className="lp-btn lp-btn--primary lp-btn--lg"
                 onClick={connectWallet}
                 disabled={isConnecting}
               >
                 {isConnecting ? "Connecting..." : "Try Wallet Copilot"}
               </button>
-              <a className="new-btn new-btn-panel" href="#how">
+              <a className="lp-btn lp-btn--ghost lp-btn--lg" href="#how">
                 <ArrowRight size={16} /> See how it works
               </a>
             </div>
-            <div className="new-chain-row" id="chains">
+            <div className="lp-chains" id="chains">
               {activeChains.map((chain) => (
-                <span key={chain.chainId}>
-                  <span className="new-chip-dot"></span>
+                <span className="lp-chain" key={chain.chainId}>
+                  <span className="lp-dot"></span>
                   {chain.name}
                 </span>
               ))}
               {viewOnlyChains.slice(0, 3).map((chain) => (
-                <span className="new-chip-muted" key={chain.chainId}>
+                <span className="lp-chain lp-chain--muted" key={chain.chainId}>
                   {chain.name} view-only
                 </span>
               ))}
             </div>
           </div>
 
-          <div className="new-agent-shell">
-            <div className="new-agent-top">
-              <div className="new-window-dots">
-                <span></span>
-                <span></span>
-                <span></span>
-              </div>
-              <div className="new-agent-status">
-                <span></span> agent demo active
-              </div>
-              <div className="new-agent-meta">
-                {getDefaultChainName()}
-              </div>
+          {/* Hero visual: prompt window on an angled gradient plate */}
+          <div className="lp-hero__visual" aria-hidden="true">
+            <div className="lp-plate lp-plate--hero" />
+            <div className="lp-window lp-window--hero">
+              <div className="lp-window__dots"><span /><span /><span /></div>
+              <div className="lp-prompt lp-prompt--a"><span className="lp-prompt__icon"><Repeat size={14} /></span>Swap 0.001 ETH for USDC</div>
+              <div className="lp-prompt lp-prompt--b"><span className="lp-prompt__icon"><Landmark size={14} /></span>Deposit 100 USDC into Aave</div>
+              <div className="lp-prompt lp-prompt--c"><span className="lp-prompt__icon"><Send size={14} /></span>Send 0.5 USDC to 0x1234...</div>
+              <div className="lp-window__send">Send prompt <MousePointer2 size={15} /></div>
             </div>
-            <div className="new-agent-grid">
-              <aside className="new-agent-sidebar">
-                <div>
-                  <div className="new-sidebar-label">Workspace</div>
+            <div className="lp-float lp-float--a"><ShieldCheck size={16} /> Session key scoped</div>
+            <div className="lp-float lp-float--b"><Fuel size={16} /> Gas sponsored by Paymaster</div>
+          </div>
+        </section>
+
+        {/* ── Built with ─────────────────────────────────────────────── */}
+        <section className="lp-built" aria-label="Built with">
+          <h2 className="lp-h2 lp-center">Built with</h2>
+          <div className="lp-marquee">
+            <div className="lp-marquee__track">
+              {[...stackTiles, ...stackTiles].map((tile, i) => {
+                const [TileIcon, label] = tile;
+                return (
+                  <span className="lp-logo-tile" key={`a-${i}`} aria-hidden={i >= stackTiles.length}>
+                    <TileIcon size={20} /> {label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+          <div className="lp-marquee lp-marquee--reverse">
+            <div className="lp-marquee__track">
+              {[...stackTiles.slice().reverse(), ...stackTiles.slice().reverse()].map((tile, i) => {
+                const [TileIcon, label] = tile;
+                return (
+                  <span className="lp-logo-tile" key={`b-${i}`} aria-hidden="true">
+                    <TileIcon size={20} /> {label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* ── How it works ───────────────────────────────────────────── */}
+        <section id="how" className="lp-section lp-container">
+          <div className="lp-head">
+            <span className="lp-kicker">Simple onboarding</span>
+            <h2 className="lp-h2">Three things to set up. Then use the actual dashboard.</h2>
+            <p>
+              Connecting still drops you into the existing platform experience.
+              The landing page only changes how the product is introduced.
+            </p>
+          </div>
+          <div className="lp-steps">
+            <article className="lp-step">
+              <div className="lp-step__art">
+                <div className="lp-plate lp-plate--a" />
+                <div className="lp-window lp-window--mini">
+                  <div className="lp-window__dots"><span /><span /><span /></div>
+                  <div className="lp-mini-pill lp-mini-pill--wide"><Wallet size={14} /> 0x8783…741C <b>Connect</b></div>
+                </div>
+              </div>
+              <div className="lp-num">01</div>
+              <h3>Connect your wallet</h3>
+              <p>
+                Use the same connect flow already in AppContext. Your EOA
+                remains the owner-side signer.
+              </p>
+            </article>
+            <article className="lp-step">
+              <div className="lp-step__art">
+                <div className="lp-plate lp-plate--b" />
+                <div className="lp-window lp-window--mini">
+                  <div className="lp-window__dots"><span /><span /><span /></div>
+                  <div className="lp-mini-pill lp-mini-pill--1">Session key</div>
+                  <div className="lp-mini-pill lp-mini-pill--2">Spend limit</div>
+                  <div className="lp-mini-pill lp-mini-pill--3">Paymaster</div>
+                </div>
+              </div>
+              <div className="lp-num">02</div>
+              <h3>Activate the Smart Vault</h3>
+              <p>
+                Fund the predicted smart account, deploy when needed, and
+                install the session key validator module.
+              </p>
+            </article>
+            <article className="lp-step">
+              <div className="lp-step__art">
+                <div className="lp-plate lp-plate--c" />
+                <div className="lp-window lp-window--mini">
+                  <div className="lp-window__dots"><span /><span /><span /></div>
+                  <div className="lp-mini-pill lp-mini-pill--wide"><Bot size={14} /> Swap ETH to USDC <b className="lp-ok"><Check size={12} /></b></div>
+                </div>
+              </div>
+              <div className="lp-num">03</div>
+              <h3>Run UserOps</h3>
+              <p>
+                Swap, batch-send, mint test USDC, use paymaster gas, open the
+                agent, and track every submitted UserOperation.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        {/* ── Live console + interactive demo ─────────────────────────── */}
+        <section className="lp-band">
+          <div className="lp-container lp-console">
+            <div className="lp-window lp-window--app">
+              <div className="lp-window__bar">
+                <div className="lp-window__dots"><span /><span /><span /></div>
+                <div className="lp-window__status">
+                  <span className="lp-dot"></span> agent demo active
+                </div>
+                <div className="lp-window__meta">{getDefaultChainName()}</div>
+              </div>
+              <div className="lp-console__grid">
+                <aside className="lp-console__side">
+                  <div className="lp-console__label">Workspace</div>
                   <button
                     type="button"
-                    className={`new-side-tab ui-side-tab-button ${
-                      activeTab === "agent" ? "new-side-tab--active" : ""
-                    }`}
+                    className={`lp-console__tab ${activeTab === "agent" ? "is-active" : ""}`}
                     onClick={() => setActiveTab("agent")}
                   >
                     <Activity size={15} /> Agent stream
                   </button>
                   <button
                     type="button"
-                    className={`new-side-tab ui-side-tab-button ${
-                      activeTab === "session" ? "new-side-tab--active" : ""
-                    }`}
+                    className={`lp-console__tab ${activeTab === "session" ? "is-active" : ""}`}
                     onClick={() => setActiveTab("session")}
                   >
                     <Key size={15} /> Session key
                   </button>
                   <button
                     type="button"
-                    className={`new-side-tab ui-side-tab-button ${
-                      activeTab === "account" ? "new-side-tab--active" : ""
-                    }`}
+                    className={`lp-console__tab ${activeTab === "account" ? "is-active" : ""}`}
                     onClick={() => setActiveTab("account")}
                   >
                     <Box size={15} /> Smart account
                   </button>
-                </div>
-              </aside>
-              <section className="new-agent-main">
-                <div className="new-metrics">
-                  <div>
-                    <strong>4337</strong>
-                    <span>UserOps</span>
+                </aside>
+                <div className="lp-console__main">
+                  <div className="lp-metrics">
+                    <div><strong>4337</strong><span>UserOps</span></div>
+                    <div><strong>3</strong><span>Active chains</span></div>
+                    <div><strong>USDC</strong><span>Gas token path</span></div>
+                    <div><strong>Aave</strong><span>Widget enabled</span></div>
                   </div>
-                  <div>
-                    <strong>3</strong>
-                    <span>Active chains</span>
+                  <div className="lp-stream__head">
+                    <span>
+                      {activeTab === "agent"
+                        ? "Execution Stream"
+                        : activeTab === "session"
+                        ? "Session Key Logs"
+                        : "Smart Account Logs"}
+                    </span>
+                    <span>
+                      <span className="lp-dot"></span> live activity parser
+                    </span>
                   </div>
-                  <div>
-                    <strong>USDC</strong>
-                    <span>Gas token path</span>
+                  <div className="lp-stream">
+                    {logs.map((log) => (
+                      <div key={log.id} className="lp-stream__line">
+                        <span className="lp-stream__tag">LOG</span>
+                        <p>{log.text}</p>
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <strong>Aave</strong>
-                    <span>Widget enabled</span>
+                  <div className="lp-stream__hint">
+                    Protected by session-key boundaries and the existing smart
+                    account flow from HomeView.
                   </div>
                 </div>
-                <div className="new-stream-head">
-                  <span>
-                    {activeTab === "agent"
-                      ? "Execution Stream"
-                      : activeTab === "session"
-                      ? "Session Key Logs"
-                      : "Smart Account Logs"}
-                  </span>
-                  <span>
-                    <span className="new-live-dot"></span> live activity parser
-                  </span>
-                </div>
-                <div className="new-chat-stack ui-chat-log-preview">
-                  {logs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="new-chat-line new-chat-line--agent"
-                    >
-                      <span className="ui-log-label">LOG</span>
-                      <p className="ui-log-copy">{log.text}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="new-terminal-hint">
-                  Protected by session-key boundaries and the existing smart
-                  account flow from HomeView.
-                </div>
-              </section>
-            </div>
-          </div>
-
-          <div className="ui-centered-copy">
-            <h3>Experience the Smart Wallet AI</h3>
-            <p>
-              Imagine having a personal financial assistant that can securely
-              execute trades and transfers for you, day or night. Our smart
-              wallet platform makes this a reality by letting you grant strict,
-              temporary spending limits to an AI agent. You remain entirely in
-              control of your funds, while the AI does the heavy lifting.
-              <br />
-              <br />
-              The interactive demo below shows exactly how this feels. Go ahead
-              and try it out—configure an agent, set a limit, and chat with it!
-            </p>
-          </div>
-
-          <div className="new-agent-shell">
-            <div className="new-agent-top">
-              <div className="new-window-dots">
-                <span></span>
-                <span></span>
-                <span></span>
               </div>
-              <div className="new-agent-status">
-                <span></span> agent demo execution
-              </div>
-              <div className="new-agent-meta">Interactive Demo</div>
             </div>
-            <AgentDemoView />
-          </div>
-        </section>
 
-        <section id="how" className="new-section">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">Simple onboarding</span>
-            <h2>Three things to set up. Then use the actual dashboard.</h2>
-            <p>
-              Connecting still drops you into the existing platform experience.
-              The landing page only changes how the product is introduced.
-            </p>
-          </div>
-          <div className="new-steps">
-            <div className="new-step">
-              <div className="new-num new-mono">01</div>
-              <h3>Connect your wallet</h3>
+            <div className="lp-head lp-head--tight">
+              <h3 className="lp-h2">Experience the Smart Wallet AI</h3>
               <p>
-                Use the same connect flow already in AppContext. Your EOA
-                remains the owner-side signer.
+                Imagine having a personal financial assistant that can securely
+                execute trades and transfers for you, day or night. Our smart
+                wallet platform makes this a reality by letting you grant strict,
+                temporary spending limits to an AI agent. You remain entirely in
+                control of your funds, while the AI does the heavy lifting.
+                <br />
+                <br />
+                The interactive demo below shows exactly how this feels. Go ahead
+                and try it out—configure an agent, set a limit, and chat with it!
               </p>
             </div>
-            <div className="new-step">
-              <div className="new-num new-mono">02</div>
-              <h3>Activate the Smart Vault</h3>
-              <p>
-                Fund the predicted smart account, deploy when needed, and
-                install the session key validator module.
-              </p>
-            </div>
-            <div className="new-step">
-              <div className="new-num new-mono">03</div>
-              <h3>Run UserOps</h3>
-              <p>
-                Swap, batch-send, mint test USDC, use paymaster gas, open the
-                agent, and track every submitted UserOperation.
-              </p>
+
+            <div className="lp-window lp-window--app lp-demo">
+              <div className="lp-window__bar">
+                <div className="lp-window__dots"><span /><span /><span /></div>
+                <div className="lp-window__status">
+                  <span className="lp-dot"></span> agent demo execution
+                </div>
+                <div className="lp-window__meta">Interactive Demo</div>
+              </div>
+              <AgentDemoView />
             </div>
           </div>
         </section>
 
-        <section className="new-section">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">Capabilities</span>
-            <h2>What this platform actually does</h2>
+        {/* ── Capabilities (bento) ────────────────────────────────────── */}
+        <section className="lp-section lp-container">
+          <div className="lp-head">
+            <span className="lp-kicker">Capabilities</span>
+            <h2 className="lp-h2">What this platform actually does</h2>
             <p>
               No generic enterprise copy. This is the account abstraction
               surface already wired into the app.
             </p>
           </div>
-          <div className="new-cap-grid">
-            {features.map((feature) => (
-              <div className="new-cap" key={feature.title}>
-                <h3>{feature.title}</h3>
-                <p>{feature.body}</p>
-                <div className="new-ex new-mono">{feature.example}</div>
-              </div>
-            ))}
+          <div className="lp-bento">
+            {features.map((feature, index) => {
+              const Icon = [Wallet, KeyRound, Fuel, Coins][index] || Layers;
+              return (
+                <article className="lp-bento__card" key={feature.title}>
+                  <div className="lp-bento__text">
+                    <h3>{feature.title}</h3>
+                    <p>{feature.body}</p>
+                    <div className="lp-tag">{feature.example}</div>
+                  </div>
+                  <div className="lp-bento__art" aria-hidden="true">
+                    <span className="lp-orb-tile"><Icon size={40} strokeWidth={1.6} /></span>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
 
-        <section className="new-section" id="upcoming">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">Upcoming features</span>
-            <h2>Bounded autonomy is just getting started.</h2>
+        {/* ── Security ─────────────────────────────────────────────────── */}
+        <section className="lp-band lp-band--tint" id="security">
+          <div className="lp-container lp-section">
+            <div className="lp-head">
+              <span className="lp-kicker">Security by design</span>
+              <h2 className="lp-h2">You keep the keys. The platform handles the AA plumbing.</h2>
+              <p>
+                Security copy is grounded in the existing app flows: scoped
+                modules, EntryPoint/UserOp submission, paymaster visibility, and
+                tracked operation history.
+              </p>
+            </div>
+            <div className="lp-sec-grid">
+              {guardrails.map(([mark, title, body], index) => {
+                const Icon = [KeyRound, Fuel, Workflow, History][index] || ShieldCheck;
+                return (
+                  <div className="lp-sec" key={title}>
+                    <span className="lp-icon-tile"><Icon size={20} /></span>
+                    <span className="lp-sec__mark">{mark}</span>
+                    <h3>{title}</h3>
+                    <p>{body}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* ── Upcoming ─────────────────────────────────────────────────── */}
+        <section className="lp-section lp-container" id="upcoming">
+          <div className="lp-head">
+            <span className="lp-kicker">Upcoming features</span>
+            <h2 className="lp-h2">Bounded autonomy is just getting started.</h2>
             <p>
               These planned upgrades extend the same agent-centric wallet model:
               more reusable policies, more automation, and more chain coverage
               without loosening user control.
             </p>
           </div>
-          <div className="new-upcoming-grid">
-            {upcomingFeatures.map((feature) => (
-              <div className="new-upcoming-card" key={feature.title}>
-                <div className="new-upcoming-top">
-                  <span className="new-upcoming-marker new-mono">
-                    {feature.marker}
-                  </span>
-                  <span className="new-upcoming-status new-mono">Upcoming</span>
-                </div>
-                <h3>{feature.title}</h3>
-                <p>{feature.body}</p>
-                <div className="new-ex new-mono">{feature.status}</div>
-              </div>
-            ))}
+          <div className="lp-upcoming">
+            {upcomingFeatures.map((feature, index) => {
+              const Icon = [ScrollText, CalendarClock, Network][index] || Sparkles;
+              return (
+                <article className="lp-up" key={feature.title}>
+                  <div className="lp-up__top">
+                    <span className="lp-icon-tile"><Icon size={20} /></span>
+                    <span className="lp-up__marker">{feature.marker}</span>
+                    <span className="lp-tag lp-tag--soft">Upcoming</span>
+                  </div>
+                  <h3>{feature.title}</h3>
+                  <p>{feature.body}</p>
+                  <div className="lp-tag">{feature.status}</div>
+                </article>
+              );
+            })}
           </div>
         </section>
 
-        <section className="new-section" id="security">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">Security by design</span>
-            <h2>You keep the keys. The platform handles the AA plumbing.</h2>
-            <p>
-              Security copy is grounded in the existing app flows: scoped
-              modules, EntryPoint/UserOp submission, paymaster visibility, and
-              tracked operation history.
-            </p>
-          </div>
-          <div className="new-sec-grid">
-            {guardrails.map(([mark, title, body]) => (
-              <div className="new-sec-item" key={title}>
-                <div className="new-sec-mark">{mark}</div>
-                <div>
-                  <h3>{title}</h3>
-                  <p>{body}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="new-section" id="architecture">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">Infrastructure</span>
-            <h2>The stack already under the dashboard</h2>
+        {/* ── Architecture ─────────────────────────────────────────────── */}
+        <section className="lp-section lp-container lp-split" id="architecture">
+          <div className="lp-head lp-head--left">
+            <span className="lp-kicker">Infrastructure</span>
+            <h2 className="lp-h2">The stack already under the dashboard</h2>
             <p>A compact map of the pieces users meet after they connect.</p>
           </div>
-          <div className="new-arch-stack">
+          <div className="lp-accordion">
             <details open>
               <summary>
-                <span>01</span> ERC-4337 Smart Account
+                <span className="lp-accordion__num">01</span> ERC-4337 Smart Account <Plus className="lp-accordion__icon" size={18} />
               </summary>
               <p>
                 Predicted and deployed smart accounts, owner metadata,
@@ -1554,7 +1635,7 @@ function LandingPage() {
             </details>
             <details>
               <summary>
-                <span>02</span> Bundler + UserOperation Tracker
+                <span className="lp-accordion__num">02</span> Bundler + UserOperation Tracker <Plus className="lp-accordion__icon" size={18} />
               </summary>
               <p>
                 The app builds, estimates, signs, sends, and tracks UserOps
@@ -1563,7 +1644,7 @@ function LandingPage() {
             </details>
             <details>
               <summary>
-                <span>03</span> ERC-20 Paymaster
+                <span className="lp-accordion__num">03</span> ERC-20 Paymaster <Plus className="lp-accordion__icon" size={18} />
               </summary>
               <p>
                 Paymaster screens expose deposits, token balances, and sponsored
@@ -1572,7 +1653,7 @@ function LandingPage() {
             </details>
             <details>
               <summary>
-                <span>04</span> Session Key Validator
+                <span className="lp-accordion__num">04</span> Session Key Validator <Plus className="lp-accordion__icon" size={18} />
               </summary>
               <p>
                 The agent activation flow installs a session key validator so
@@ -1583,64 +1664,87 @@ function LandingPage() {
           </div>
         </section>
 
-        <section className="new-section" id="faq">
-          <div className="new-head new-head--center">
-            <span className="new-section-kicker">FAQs</span>
-            <h2>Questions people actually ask</h2>
+        {/* ── FAQ ──────────────────────────────────────────────────────── */}
+        <section className="lp-section lp-container lp-faq" id="faq">
+          <div className="lp-head">
+            <span className="lp-kicker">FAQs</span>
+            <h2 className="lp-h2">Questions people actually ask</h2>
           </div>
-          <div className="new-faq-grid">
-            <div className="new-faq-panel">
-              {faqs.map(([question, answer], index) => (
-                <details
-                  open={index === 0}
-                  className="new-details"
-                  id={`faq-${index}`}
-                  key={question}
-                >
-                  <summary className="new-summary">
-                    {question} <span className="new-plus">+</span>
-                  </summary>
-                  <p>{answer}</p>
-                </details>
-              ))}
+          <div className="lp-accordion lp-accordion--faq">
+            {faqs.map(([question, answer], index) => (
+              <details
+                open={index === 0}
+                id={`faq-${index}`}
+                key={question}
+              >
+                <summary>
+                  {question} <Plus className="lp-accordion__icon" size={18} />
+                </summary>
+                <p>{answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        {/* ── Final CTA ────────────────────────────────────────────────── */}
+        <section className="lp-container">
+          <div className="lp-final">
+            <div className="lp-plate lp-plate--final" aria-hidden="true" />
+            <h2 className="lp-display lp-display--sm">
+              Connect once. Build your Smart Vault. Run the agent demo for real.
+            </h2>
+            <p>
+              The connected dashboard, modules, paymaster, history, mint, and
+              unified agent views stay exactly where users expect them.
+            </p>
+            <div className="lp-cta-row lp-cta-row--center">
+              <button
+                className="lp-btn lp-btn--primary lp-btn--lg"
+                onClick={connectWallet}
+                disabled={isConnecting}
+              >
+                {isConnecting ? "Connecting..." : "Launch WalletCopilot"}
+              </button>
+              <a className="lp-btn lp-btn--ghost lp-btn--lg" href="#agent-demo">
+                Replay demo
+              </a>
             </div>
           </div>
         </section>
 
-        <section className="new-final-cta">
-          <h2>
-            Connect once. Build your Smart Vault. Run the agent demo for real.
-          </h2>
-          <p>
-            The connected dashboard, modules, paymaster, history, mint, and
-            unified agent views stay exactly where users expect them.
-          </p>
-          <div className="new-cta-row">
-            <button
-              className="new-btn new-btn-mint"
-              onClick={connectWallet}
-              disabled={isConnecting}
-            >
-              {isConnecting ? "Connecting..." : "Launch WalletCopilot"}
-            </button>
-            <a className="new-btn new-btn-panel" href="#agent-demo">
-              Replay demo
-            </a>
+        {/* ── Footer ───────────────────────────────────────────────────── */}
+        <footer className="lp-footer">
+          <div className="lp-container lp-footer__grid">
+            <div className="lp-footer__brand">
+              <span className="lp-brand">
+                <WalletCopilotLogo className="lp-brand__logo" />
+                <span className="lp-brand__word">
+                  Wallet<span>Copilot</span>
+                </span>
+              </span>
+              <p>Non-custodial · Smart accounts · Paymaster-aware UserOps</p>
+            </div>
+            <nav className="lp-footer__col" aria-label="Product">
+              <h4>Product</h4>
+              <a href="#agent-demo">Agent Demo</a>
+              <a href="#how">How it works</a>
+              <a href="#upcoming">Upcoming</a>
+            </nav>
+            <nav className="lp-footer__col" aria-label="Platform">
+              <h4>Platform</h4>
+              <a href="#architecture">Infrastructure</a>
+              <a href="#security">Security</a>
+              <a href="#chains">Chains</a>
+            </nav>
+            <nav className="lp-footer__col" aria-label="Help">
+              <h4>Help</h4>
+              <a href="#faq">FAQ</a>
+              <button type="button" className="lp-footer__link" onClick={connectWallet} disabled={isConnecting}>Launch App</button>
+            </nav>
           </div>
-        </section>
-
-        <footer className="new-footer">
-          <div className="new-brand">
-            <span className="new-brand-mark" aria-hidden="true">
-              <span></span>
-              <span></span>
-              <span></span>
-            </span>
-            <span className="new-word">
-              wallet<span>copilot</span>
-            </span>
+          <div className="lp-container lp-footer__legal">
+            <span>ERC-4337 · ERC-7579 · {chainLabel}</span>
           </div>
-          <div>Non-custodial · Smart accounts · Paymaster-aware UserOps</div>
         </footer>
       </main>
     </div>
