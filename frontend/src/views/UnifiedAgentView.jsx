@@ -15,84 +15,45 @@ import { ActionTag } from '../constants/actionTags';
 import { useToast } from '../context/ToastContext';
 import { useConfirmDialog } from '../components/ConfirmDialog';
 import { getAccountChainState, getAaveUsdc, getAgentPause, getFinancialPortfolio, getMarketPrices, setAgentPause } from '../utils/backendApi';
+import { Bot, CheckCircle2, ShieldCheck, ExternalLink as ExternalLinkIcon, SendHorizontal, Send, User, LoaderCircle, ArrowLeftRight, Coins, Check, ChevronDown } from 'lucide-react';
+import IconTile from '../components/glass/IconTile';
 
-/* ---------- icons ---------- */
-const BotIcon = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="8" width="16" height="12" rx="3" />
-    <path d="M12 8V4M9 14h.01M15 14h.01M2 13h2M20 13h2" />
-  </svg>
-);
+/* ---------- icons (lucide-react) ---------- */
+const BotIcon = ({ size = 16 }) => <Bot size={size} strokeWidth={1.9} aria-hidden="true" />;
 
-const KeyIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="8" cy="15" r="4" />
-    <path d="M10.8 12.2 21 2M17 6l3 3M14 9l2.5 2.5" />
-  </svg>
-);
+const CheckCircle = ({ size = 16 }) => <CheckCircle2 size={size} strokeWidth={1.9} aria-hidden="true" />;
 
-const CheckCircle = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="9" />
-    <path d="m8.5 12 2.5 2.5 4.5-5" />
-  </svg>
-);
+const ShieldIcon = () => <ShieldCheck size={18} strokeWidth={1.9} aria-hidden="true" />;
 
-const ShieldIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" />
-  </svg>
-);
+const ExternalLink = () => <ExternalLinkIcon size={12} aria-hidden="true" />;
 
-const ExternalLink = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-  </svg>
-);
+const SendIcon = () => <SendHorizontal size={17} aria-hidden="true" />;
 
-const SendIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 12 21 4l-7 17-2.5-7.5L4 12z" />
-  </svg>
-);
+const UserIcon = () => <User size={15} aria-hidden="true" />;
 
-const UserIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="8" r="3.4" />
-    <path d="M5 20c0-3.6 3.1-5.6 7-5.6s7 2 7 5.6" />
-  </svg>
-);
+const SpinnerIcon = ({ size = 16 }) => <LoaderCircle size={size} className="animate-spin" aria-hidden="true" />;
 
-const SpinnerIcon = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="animate-spin">
-    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-  </svg>
-);
+// Capability icons (replace the emoji in SCOPES for display only).
+const SCOPE_ICONS = { native: Send, uniswap: ArrowLeftRight, erc20: Coins };
 
 /* ---------- shared bits ---------- */
 const Progress = ({ active = 1, total = 3 }) => (
-  <div className="progress">
+  <div className="wc-steps" aria-hidden="true">
     {Array.from({ length: total }).map((_, i) => (
-      <span key={i} className={`progress__bar ${i < active ? "is-on" : ""}`} />
+      <span key={i} className={`wc-steps__bar ${i < active ? "is-on" : ""}`} />
     ))}
   </div>
 );
 
 const CardHeader = ({ title, subtitle }) => (
-  <div className="card__head">
-    <div className="card__headRow">
-      <span className="iconBox"><BotIcon size={17} /></span>
-      <h2 className="card__title">{title}</h2>
+  <div className="wc-card-head">
+    <div className="wc-card-head__title">
+      <IconTile icon={Bot} />
+      <div>
+        <h2>{title}</h2>
+        <small>{subtitle}</small>
+      </div>
     </div>
-    <p className="card__sub">{subtitle}</p>
   </div>
 );
 
@@ -162,105 +123,62 @@ function CreateAssistantStep({ onCreate, isCreating }) {
   const hasAnySelected = Object.values(scopesConfig).some(c => c.enabled);
 
   return (
-    <div className="card card--setup">
+    <div className="wc-grid">
+    <section className="wc-panel wc-col-8 p-6">
       <Progress active={1} total={2} />
       <CardHeader
         title="Configure AI Assistants"
         subtitle="Select the capabilities you want to enable and set their on-chain spending limits."
       />
 
-      <p className="label">1. Select capabilities & set limits</p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <p className="wc-label mb-3">1. Select capabilities & set limits</p>
+      <div className="wc-cap-grid">
         {SCOPES.map((s) => {
           const config = scopesConfig[s.id];
+          const ScopeIcon = SCOPE_ICONS[s.id] || Bot;
           return (
             <div 
               key={s.id} 
-              style={{
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'space-between', 
-                flexWrap: 'wrap',
-                rowGap: '12px',
-                padding: '14px 16px',
-                borderRadius: '14px', 
-                border: config.enabled ? '1px solid #00f59b' : '1px solid rgba(255, 255, 255, 0.08)',
-                backgroundColor: config.enabled ? 'rgba(0, 245, 155, 0.08)' : 'rgba(7, 9, 14, 0.55)',
-                boxShadow: config.enabled ? '0 0 20px rgba(0, 245, 155, 0.12)' : 'none',
-                transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
-              }}
+              className={`wc-cap ${config.enabled ? "is-on" : ""}`}
             >
               <div 
-                style={{ display: 'flex', alignItems: 'center', gap: '14px', cursor: 'pointer' }}
+                className="wc-cap__toggle"
                 onClick={() => handleToggle(s.id)}
               >
-                <div style={{
-                  width: '20px',
-                  height: '20px',
-                  borderRadius: '6px',
-                  border: config.enabled ? '1.5px solid #00f59b' : '1.5px solid rgba(255, 255, 255, 0.2)',
-                  backgroundColor: config.enabled ? '#00f59b' : 'rgba(255, 255, 255, 0.05)',
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: '#07090e',
-                  fontSize: '12px',
-                  fontWeight: 900,
-                  transition: 'all 0.15s ease'
-                }}>
-                  {config.enabled && '✓'}
-                </div>
-                <div>
-                  <div style={{ fontWeight: '700', fontSize: '14.5px', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span>{s.emoji}</span> 
+                <span className={`wc-icon-tile wc-icon-tile--sm ${config.enabled ? "" : "wc-icon-tile--soft"}`} aria-hidden="true"><ScopeIcon /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="wc-cap__name">
                     <span>{s.name}</span>
                   </div>
-                  <div style={{ fontSize: '12px', color: '#9ca3af', marginTop: '2px' }}>{s.desc}</div>
+                  <div className="wc-cap__desc">{s.desc}</div>
+                </div>
+                <div className="wc-cap__check" aria-hidden="true">
+                  {config.enabled && <Check size={13} strokeWidth={3} />}
                 </div>
               </div>
 
               {config.enabled && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className="wc-input-wrap">
                   <input
                     type="number"
                     value={config.limit}
                     onChange={(e) => handleLimitChange(s.id, e.target.value)}
-                    style={{ 
-                      width: '90px', 
-                      padding: '8px 12px', 
-                      fontSize: '14px', 
-                      fontWeight: '600',
-                      fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                      backgroundColor: 'rgba(7, 9, 14, 0.85)',
-                      color: '#ffffff',
-                      border: '1px solid rgba(0, 245, 155, 0.4)', 
-                      borderRadius: '8px', 
-                      outline: 'none',
-                      boxShadow: '0 0 10px rgba(0, 245, 155, 0.1)'
-                    }}
+                    className="wc-input wc-input--mono !pr-20"
                     placeholder="Limit"
                   />
-                  <span style={{ 
-                    fontSize: '11.5px', 
-                    color: '#00f59b', 
-                    fontWeight: '700',
-                    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                    backgroundColor: 'rgba(0, 245, 155, 0.1)',
-                    border: '1px solid rgba(0, 245, 155, 0.2)',
-                    padding: '4px 8px',
-                    borderRadius: '6px'
-                  }}>
+                  <span className="wc-input-suffix wc-chip wc-chip--brand wc-chip--mono">
                     {s.id === 'erc20' ? 'USDC' : 'ETH'}
                   </span>
                 </div>
               )}
 
               {config.enabled && (
-                <div style={{ display: 'flex', gap: '12px', flexBasis: '100%', flexWrap: 'wrap' }}>
+                <div className="flex flex-col gap-2.5">
                   {[
                     { field: 'budget', label: `Total budget (${s.id === 'erc20' ? 'USDC' : 'ETH'})`, placeholder: `Default: 10 × limit`, step: 'any' },
                     { field: 'maxUses', label: 'Max operations', placeholder: 'Default: 50', step: '1' }
                   ].map((f) => (
-                    <label key={f.field} style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#9ca3af', flex: '1 1 160px' }}>
+                    <label key={f.field} className="flex flex-col gap-1 wc-label">
                       {f.label}
                       <input
                         type="number"
@@ -269,16 +187,7 @@ function CreateAssistantStep({ onCreate, isCreating }) {
                         value={config[f.field]}
                         onChange={(e) => handleFieldChange(s.id, f.field, e.target.value)}
                         placeholder={f.placeholder}
-                        style={{
-                          padding: '8px 12px',
-                          fontSize: '13px',
-                          fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                          backgroundColor: 'rgba(7, 9, 14, 0.85)',
-                          color: '#ffffff',
-                          border: '1px solid rgba(255, 255, 255, 0.15)',
-                          borderRadius: '8px',
-                          outline: 'none'
-                        }}
+                        className="wc-input wc-input--mono"
                       />
                     </label>
                   ))}
@@ -290,60 +199,62 @@ function CreateAssistantStep({ onCreate, isCreating }) {
       </div>
 
       {scopesConfig.native.enabled && (
-        <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
-          <p className="label" style={{ margin: '0 0 6px' }}>
-            Allowed ETH recipients <span className="label__muted">(enforced on-chain; up to 10, comma-separated)</span>
+        <div className="flex flex-col gap-1.5 mt-4">
+          <p className="wc-label">
+            Allowed ETH recipients <span className="wc-faint font-normal">(enforced on-chain; up to 10, comma-separated)</span>
           </p>
           <textarea
-            className="field__input"
+            className="wc-textarea wc-input--mono text-[12.5px]"
             rows={2}
             value={scopesConfig.native.recipients}
             onChange={(e) => handleRecipientsChange('native', e.target.value)}
             placeholder="0xabc..., 0xdef..."
-            style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: '12.5px' }}
           />
         </div>
       )}
 
       {scopesConfig.erc20.enabled && (
-        <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
-          <p className="label" style={{ margin: '0 0 6px' }}>
-            Allowed USDC recipients <span className="label__muted">(enforced on-chain; up to 10, comma-separated; leave empty to allow only Aave deposits)</span>
+        <div className="flex flex-col gap-1.5 mt-4">
+          <p className="wc-label">
+            Allowed USDC recipients <span className="wc-faint font-normal">(enforced on-chain; up to 10, comma-separated; leave empty to allow only Aave deposits)</span>
           </p>
           <textarea
-            className="field__input"
+            className="wc-textarea wc-input--mono text-[12.5px]"
             rows={2}
             value={scopesConfig.erc20.recipients}
             onChange={(e) => handleRecipientsChange('erc20', e.target.value)}
             placeholder="0xabc..., 0xdef..."
-            style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: '12.5px' }}
           />
         </div>
       )}
+    </section>
 
-      <p className="label" style={{ marginTop: '24px' }}>
-        2. Set access duration <span className="label__muted">(days before expiry)</span>
-      </p>
-      <div className="field">
-        <input
-          className="field__input"
-          type="number"
-          min="1"
-          max="365"
-          step="1"
-          value={validityDays}
-          onChange={(e) => setValidityDays(e.target.value)}
-          inputMode="numeric"
-        />
-        <span className="field__suffix">days</span>
+    <aside className="wc-panel wc-col-4 p-6 flex flex-col gap-5 self-start">
+      <div className="flex flex-col gap-1.5">
+        <p className="wc-label">
+          2. Set access duration <span className="wc-faint font-normal">(days before expiry)</span>
+        </p>
+        <div className="wc-input-wrap">
+          <input
+            className="wc-input wc-input--mono !pr-16"
+            type="number"
+            min="1"
+            max="365"
+            step="1"
+            value={validityDays}
+            onChange={(e) => setValidityDays(e.target.value)}
+            inputMode="numeric"
+          />
+          <span className="wc-input-suffix wc-label">days</span>
+        </div>
       </div>
 
-      <div className="field" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'stretch' }}>
-        <p className="label" style={{ margin: '0 0 6px' }}>
-          Assistant name <span className="label__muted">(optional, shown in the assistant list)</span>
+      <div className="flex flex-col gap-1.5">
+        <p className="wc-label">
+          Assistant name <span className="wc-faint font-normal">(optional, shown in the assistant list)</span>
         </p>
         <input
-          className="field__input"
+          className="wc-input"
           type="text"
           maxLength={40}
           placeholder="e.g. Rent payer"
@@ -353,14 +264,14 @@ function CreateAssistantStep({ onCreate, isCreating }) {
       </div>
 
       <button 
-        className="agent-btn" 
-        style={{ marginTop: '16px' }} 
+        className="wc-btn wc-btn--block !min-h-[52px]" 
         disabled={isCreating || !hasAnySelected} 
         onClick={() => onCreate?.({ scopesConfig, validityDays, name: assistantName })}
       >
         {isCreating ? <SpinnerIcon /> : <CheckCircle />}
         {isCreating ? 'Creating & Authorizing Assistants...' : 'Create & Authorize Assistants'}
       </button>
+    </aside>
     </div>
   );
 }
@@ -380,14 +291,14 @@ function GasLine({ gas, onIncreaseAllowance }) {
   }
   if (!gas.canPay) {
     return (
-      <span style={{ ...small, color: "var(--danger, #c0392b)" }}>
+      <span style={{ ...small, color: "var(--danger-ink)" }}>
         Not enough ETH to pay gas{pm.status === "needs_allowance" ? ", and the paymaster needs a larger allowance" : ""}. Add ETH to the account{pm.status === "needs_allowance" ? " or increase the allowance" : ""}.
-        {pm.status === "needs_allowance" && <> <button type="button" className="new-btn new-btn-ghost" style={{ padding: "0 8px" }} onClick={onIncreaseAllowance}>Increase allowance</button></>}
+        {pm.status === "needs_allowance" && <> <button type="button" className="wc-chip wc-chip--brand" onClick={onIncreaseAllowance}>Increase allowance</button></>}
       </span>
     );
   }
   const why = {
-    needs_allowance: <>To use the paymaster, increase your {pm.symbol} allowance{pm.requiredAllowance ? ` (needs at least ${pm.requiredAllowance}, approved ${pm.allowance ?? "0"})` : ""}. <button type="button" className="new-btn new-btn-ghost" style={{ padding: "0 8px" }} onClick={onIncreaseAllowance}>Increase allowance</button></>,
+    needs_allowance: <>To use the paymaster, increase your {pm.symbol} allowance{pm.requiredAllowance ? ` (needs at least ${pm.requiredAllowance}, approved ${pm.allowance ?? "0"})` : ""}. <button type="button" className="wc-chip wc-chip--brand" onClick={onIncreaseAllowance}>Increase allowance</button></>,
     needs_balance: <>The account does not hold enough {pm.symbol} for the paymaster.</>,
     not_permitted: <>This assistant was created before paymaster support. Create a new assistant to use it.</>,
     token_not_accepted: <>The paymaster does not accept {pm.symbol}.</>,
@@ -398,7 +309,7 @@ function GasLine({ gas, onIncreaseAllowance }) {
     user_declined: <>You chose to pay in ETH.</>,
   }[pm.status];
   return (
-    <span className="label__muted" style={small}>
+    <span className="wc-muted" style={small}>
       Gas: paid in ETH. {why}
     </span>
   );
@@ -419,20 +330,20 @@ function PendingActionCard({ action, onResolve }) {
   const status = action.status || (expired ? "expired" : "pending");
   const busy = status === "confirming" || status === "cancelling";
   return (
-    <div className="op" style={{ flexDirection: "column", alignItems: "stretch", gap: "6px" }}>
+    <div className="wc-action-card">
       <strong>{action.summary}</strong>
       {action.recipient && (
-        <span style={{ fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: "12px" }}>To {action.recipient}</span>
+        <span className="wc-mono text-[12px] break-all">To {action.recipient}</span>
       )}
       {action.simulation?.changes?.length > 0 ? (
         <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "12.5px" }}>
           {action.simulation.changes.map((c) => <li key={`${c.holder}-${c.asset}`}>{c.text}</li>)}
         </ul>
       ) : (
-        <span className="label__muted" style={{ fontSize: "12.5px" }}>Balance changes could not be simulated on this network.</span>
+        <span className="wc-muted" style={{ fontSize: "12.5px" }}>Balance changes could not be simulated on this network.</span>
       )}
       {action.reasons?.length > 0 && (
-        <span className="label__muted" style={{ fontSize: "12.5px" }}>Needs approval: {action.reasons.join("; ")}.</span>
+        <span className="wc-muted" style={{ fontSize: "12.5px" }}>Needs approval: {action.reasons.join("; ")}.</span>
       )}
       {status === "pending" && action.gasRejected ? (
         <span style={{ fontSize: "12.5px" }}>The paymaster could not sponsor this operation, so nothing was sent. You can pay the gas in ETH instead.</span>
@@ -442,14 +353,14 @@ function PendingActionCard({ action, onResolve }) {
       {status === "pending" ? (
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           {action.gasRejected ? (
-            <button className="new-btn new-btn-mint" disabled={busy} onClick={() => onResolve?.(action.id, "confirm", { gasMode: "native" })}>Confirm, pay gas in ETH</button>
+            <button className="wc-btn wc-btn--sm" disabled={busy} onClick={() => onResolve?.(action.id, "confirm", { gasMode: "native" })}>Confirm, pay gas in ETH</button>
           ) : (
-            <button className="new-btn new-btn-mint" disabled={busy || action.gas?.canPay === false} onClick={() => onResolve?.(action.id, "confirm")}>Confirm</button>
+            <button className="wc-btn wc-btn--sm" disabled={busy || action.gas?.canPay === false} onClick={() => onResolve?.(action.id, "confirm")}>Confirm</button>
           )}
-          <button className="new-btn new-btn-ghost" disabled={busy} onClick={() => onResolve?.(action.id, "cancel")}>Cancel</button>
+          <button className="wc-btn wc-btn--secondary wc-btn--sm" disabled={busy} onClick={() => onResolve?.(action.id, "cancel")}>Cancel</button>
         </div>
       ) : (
-        <span className="label__muted" style={{ fontSize: "12.5px" }}>
+        <span className="wc-muted" style={{ fontSize: "12.5px" }}>
           {{ confirming: "Sending…", cancelling: "Cancelling…", confirmed: "Confirmed", cancelled: "Cancelled", failed: "Not completed", expired: "Expired" }[status]}
         </span>
       )}
@@ -461,28 +372,34 @@ function AgentUsageTable({ assistant }) {
   const rows = agentUsageRows(assistant);
   if (rows.length === 0) return null;
   return (
-    <div className="usage" role="region" aria-label="Assistant limits and usage">
-      <table className="usage__table">
-        <thead>
-          <tr><th>Agent</th><th>Scope</th><th>Per tx</th><th>Used / budget</th><th>Operations</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <td title={r.key}>{`${r.key.slice(0, 6)}…${r.key.slice(-4)}`}</td>
-              <td>{r.scope.toUpperCase()}</td>
-              <td>{r.perTx ? `${r.perTx} ${r.symbol}` : "—"}</td>
-              <td>
-                {r.used} / {r.budget ?? "—"} {r.symbol}
-                {r.percent !== null && (
-                  <span className="usage__bar"><span style={{ width: `${r.percent}%` }} /></span>
-                )}
-              </td>
-              <td>{r.uses}{r.maxUses ? ` / ${r.maxUses}` : ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="wc-usage" role="region" aria-label="Assistant limits and usage">
+      {rows.map((r) => (
+        <div className="wc-usage__item" key={r.key}>
+          <div className="wc-usage__row">
+            <span className="wc-usage__k">Agent</span>
+            <span className="wc-mono" title={r.key}>{`${r.key.slice(0, 6)}…${r.key.slice(-4)}`}</span>
+          </div>
+          <div className="wc-usage__row">
+            <span className="wc-usage__k">Scope</span>
+            <span className="wc-chip wc-chip--brand wc-chip--mono">{r.scope.toUpperCase()}</span>
+          </div>
+          <div className="wc-usage__row">
+            <span className="wc-usage__k">Per tx</span>
+            <span>{r.perTx ? `${r.perTx} ${r.symbol}` : "—"}</span>
+          </div>
+          <div className="wc-usage__row">
+            <span className="wc-usage__k">Used / budget</span>
+            <span>{r.used} / {r.budget ?? "—"} {r.symbol}</span>
+          </div>
+          {r.percent !== null && (
+            <span className="wc-progress wc-progress--thin"><span style={{ width: `${r.percent}%` }} /></span>
+          )}
+          <div className="wc-usage__row">
+            <span className="wc-usage__k">Operations</span>
+            <span>{r.uses}{r.maxUses ? ` / ${r.maxUses}` : ""}</span>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -528,124 +445,12 @@ function AgentWorkspace({
   };
 
   return (
-    <div className="card card--ws">
-      <header className="ws__head">
-        <span className="iconBox"><BotIcon size={17} /></span>
-        <div className="ws__id">
-          <select 
-            className="agent-dropdown" 
-            value={activeAgentAddress || ""} 
-            onChange={(e) => setActiveAgentAddress(e.target.value)}
-            style={{ 
-              padding: '8px 36px 8px 14px', 
-              borderRadius: '10px', 
-              border: '1px solid rgba(255, 255, 255, 0.12)', 
-              fontSize: '13.5px', 
-              fontWeight: '700', 
-              color: '#ffffff',
-              backgroundColor: 'rgba(7, 9, 14, 0.9)', 
-              appearance: 'none', 
-              backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' fill=\'none\' viewBox=\'0 0 24 24\' stroke=\'%2300f59b\'%3E%3Cpath stroke-linecap=\'round\' stroke-linejoin=\'round\' stroke-width=\'2\' d=\'M19 9l-7 7-7-7\'%3E%3C/path%3E%3C/svg%3E")', 
-              backgroundRepeat: 'no-repeat', 
-              backgroundPosition: 'right 10px center', 
-              backgroundSize: '15px',
-              cursor: 'pointer',
-              outline: 'none',
-              boxShadow: '0 4px 15px rgba(0,0,0,0.4)',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            {assistants.map((a) => (
-              <option key={a.id} value={a.agentAddress} style={{ backgroundColor: '#0b0e14', color: '#f3f4f6' }}>
-                {assistantLabel(a)}
-              </option>
-            ))}
-          </select>
-          <span className="ws__status">
-            <i className="dot" />
-            {activeAgentAddress && activeAgentAddress !== 'financial' 
-              ? `${activeAgentAddress.slice(0, 6)}...${activeAgentAddress.slice(-4)}` 
-              : "Read-Only Market Telemetry"}
-          </span>
-        </div>
-
-        <div className="ws__pills">
-          {activeAgentAddress === 'financial' && (
-            <>
-              <span className="pill">
-                Balances: {financialContextUpdatedAt ? new Date(financialContextUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Not synced"}
-              </span>
-              {financialContextError && <span className="pill pill--danger">Sync issue</span>}
-              <button
-                className="pill pill--action"
-                type="button"
-                disabled={isFinancialContextRefreshing}
-                onClick={onRefreshFinancialContext}
-                title="Refresh portfolio, prices, and Aave context for the financial agent"
-              >
-                {isFinancialContextRefreshing ? "Refreshing..." : "Refresh Balances"}
-              </button>
-            </>
-          )}
-          {activeAgentAddress && activeAgentAddress !== 'financial' && (
-            <>
-              <span className="pill">{scope.name.toUpperCase()}</span>
-              <span className="pill">Max: {maxAmount}</span>
-              <span className="pill">Expires: {activeAgent?.validUntil ? formatExpiry(activeAgent.validUntil) : "Pending"}</span>
-            </>
-          )}
-          <button
-            className="pill pill--action"
-            type="button"
-            disabled={isSyncing}
-            onClick={onSyncAgents}
-            title="Sync saved agents with active on-chain session keys"
-          >
-            {isSyncing ? "Syncing..." : "Sync Agents"}
-          </button>
-          <button className="pill pill--action" type="button" onClick={onNewAgent} title="Create another agent">+ New Agent</button>
-          {activeAgentAddress && activeAgentAddress !== 'financial' && (
-            <button
-              className={agentsPaused ? "pill pill--action" : "pill pill--danger"}
-              type="button"
-              disabled={isTogglingPause}
-              onClick={onTogglePause}
-              title={agentsPaused ? "Let assistants sign again" : "Stop every assistant instantly (off-chain, no gas). Revoke removes them on-chain."}
-            >
-              {isTogglingPause ? "Saving..." : agentsPaused ? "Resume Assistants" : "Pause All Assistants"}
-            </button>
-          )}
-          {activeAgentAddress && activeAgentAddress !== 'financial' && (
-            <button
-              className="pill pill--danger"
-              type="button"
-              disabled={isRevokingAll}
-              onClick={onRevokeAll}
-              title="Remove every assistant's on-chain session"
-            >
-              {isRevokingAll ? "Revoking..." : "Revoke All Agents"}
-            </button>
-          )}
-          {activeAgentAddress && activeAgentAddress !== 'financial' && (
-            <button
-              className="pill pill--danger"
-              type="button"
-              disabled={isDeleting}
-              onClick={() => onDeleteAgent?.(activeAgentAddress)}
-              title="Revoke this agent on-chain"
-            >
-              {isDeleting ? "Revoking..." : "Revoke Agent"}
-            </button>
-          )}
-        </div>
-      </header>
-
-      <AgentUsageTable assistant={activeAgent} />
-
+    <div className="wc-ws">
+      <section className="wc-panel wc-ws__chat wc-chat">
       <div className="ws__thread">
         {messages.length === 0 && (
           <div className="ws__empty">
-            <div className="ws__empty-icon"><BotIcon size={22} /></div>
+            <div className="wc-icon-tile" aria-hidden="true"><BotIcon size={22} /></div>
             <p className="ws__empty-title">How can I help?</p>
             <p className="ws__empty-sub">
               {activeAgentAddress && activeAgentAddress !== 'financial' 
@@ -673,7 +478,7 @@ function AgentWorkspace({
               <span className="avatar avatar--bot"><BotIcon size={15} /></span>
               <div className="stack">
                 <div className="bubble markdown-body"><SafeMarkdown>{m.content}</SafeMarkdown></div>
-                {m.outdated && <small style={{ opacity: 0.6 }}>Earlier answer. Balances may have changed since.</small>}
+                {m.outdated && <small className="wc-muted">Earlier answer. Balances may have changed since.</small>}
                 {m.pendingAction && (
                   <PendingActionCard action={m.pendingAction} onResolve={onResolvePendingAction} />
                 )}
@@ -706,14 +511,14 @@ function AgentWorkspace({
 
       <form className="composer" onSubmit={submit}>
         <input
-          className="composer__input"
+          className="wc-input composer__input"
           placeholder="Ask the agent to do something..."
           value={value}
           onChange={(e) => setValue(e.target.value)}
           disabled={!activeAgentAddress || activeAgent?.authorized === false || activeAgent?.status === "revoked" || activeAgent?.status === "expired"}
         />
         <button
-          className="composer__send"
+          className="wc-btn wc-btn--icon composer__send"
           type="submit"
           aria-label="Send"
           disabled={!value.trim() || isChatLoading || activeAgent?.authorized === false || activeAgent?.status === "revoked" || activeAgent?.status === "expired"}
@@ -721,6 +526,114 @@ function AgentWorkspace({
           <SendIcon />
         </button>
       </form>
+      </section>
+
+      <aside className="wc-panel wc-ws__side">
+      <header className="wc-ws__head">
+        <div className="wc-card-head__title">
+          <IconTile icon={Bot} />
+          <div className="min-w-0">
+            <span className="wc-live wc-mono text-[11.5px]">
+              <span className="wc-dot wc-dot--pulse" aria-hidden="true" />
+              {activeAgentAddress && activeAgentAddress !== 'financial' 
+                ? `${activeAgentAddress.slice(0, 6)}...${activeAgentAddress.slice(-4)}` 
+                : "Read-Only Market Telemetry"}
+            </span>
+          </div>
+        </div>
+        <div className="wc-input-wrap">
+          <select 
+            className="wc-select font-semibold" 
+            value={activeAgentAddress || ""} 
+            onChange={(e) => setActiveAgentAddress(e.target.value)}
+          >
+            {assistants.map((a) => (
+              <option key={a.id} value={a.agentAddress}>
+                {assistantLabel(a)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} className="wc-input-suffix wc-muted" aria-hidden="true" />
+        </div>
+      </header>
+
+        <div className="wc-ws__chips">
+          {activeAgentAddress === 'financial' && (
+            <>
+              <span className="wc-chip">
+                Balances: {financialContextUpdatedAt ? new Date(financialContextUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Not synced"}
+              </span>
+              {financialContextError && <span className="wc-chip wc-chip--danger">Sync issue</span>}
+            </>
+          )}
+          {activeAgentAddress && activeAgentAddress !== 'financial' && (
+            <>
+              <span className="wc-chip wc-chip--brand wc-chip--mono">{scope.name.toUpperCase()}</span>
+              <span className="wc-chip wc-chip--mono">Max: {maxAmount}</span>
+              <span className="wc-chip">Expires: {activeAgent?.validUntil ? formatExpiry(activeAgent.validUntil) : "Pending"}</span>
+            </>
+          )}
+        </div>
+
+      <AgentUsageTable assistant={activeAgent} />
+
+        <div className="wc-ws__actions">
+          {activeAgentAddress === 'financial' && (
+            <button
+              className="wc-btn wc-btn--secondary wc-btn--sm"
+              type="button"
+              disabled={isFinancialContextRefreshing}
+              onClick={onRefreshFinancialContext}
+              title="Refresh portfolio, prices, and Aave context for the financial agent"
+            >
+              {isFinancialContextRefreshing ? "Refreshing..." : "Refresh Balances"}
+            </button>
+          )}
+          <button
+            className="wc-btn wc-btn--secondary wc-btn--sm"
+            type="button"
+            disabled={isSyncing}
+            onClick={onSyncAgents}
+            title="Sync saved agents with active on-chain session keys"
+          >
+            {isSyncing ? "Syncing..." : "Sync Agents"}
+          </button>
+          <button className="wc-btn wc-btn--secondary wc-btn--sm" type="button" onClick={onNewAgent} title="Create another agent">+ New Agent</button>
+          {activeAgentAddress && activeAgentAddress !== 'financial' && (
+            <button
+              className={agentsPaused ? "wc-btn wc-btn--secondary wc-btn--sm" : "wc-btn wc-btn--danger wc-btn--sm"}
+              type="button"
+              disabled={isTogglingPause}
+              onClick={onTogglePause}
+              title={agentsPaused ? "Let assistants sign again" : "Stop every assistant instantly (off-chain, no gas). Revoke removes them on-chain."}
+            >
+              {isTogglingPause ? "Saving..." : agentsPaused ? "Resume Assistants" : "Pause All Assistants"}
+            </button>
+          )}
+          {activeAgentAddress && activeAgentAddress !== 'financial' && (
+            <button
+              className="wc-btn wc-btn--danger wc-btn--sm"
+              type="button"
+              disabled={isRevokingAll}
+              onClick={onRevokeAll}
+              title="Remove every assistant's on-chain session"
+            >
+              {isRevokingAll ? "Revoking..." : "Revoke All Agents"}
+            </button>
+          )}
+          {activeAgentAddress && activeAgentAddress !== 'financial' && (
+            <button
+              className="wc-btn wc-btn--danger wc-btn--sm"
+              type="button"
+              disabled={isDeleting}
+              onClick={() => onDeleteAgent?.(activeAgentAddress)}
+              title="Revoke this agent on-chain"
+            >
+              {isDeleting ? "Revoking..." : "Revoke Agent"}
+            </button>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }
@@ -1191,10 +1104,10 @@ export default function UnifiedAgentView() {
 
     if (!eoaAddress || !smartAccountAddress) {
         return (
-            <div className="guard-card">
-                <div className="guard-icon guard-icon--neutral"><ShieldIcon /></div>
-                <h2 className="guard-title">Connect your account</h2>
-                <p className="guard-sub">Connect your EOA and initialize your smart account to use the AI agent.</p>
+            <div className="wc-panel wc-guard">
+                <div className="wc-icon-tile" aria-hidden="true"><ShieldIcon /></div>
+                <h2 className="wc-h2">Connect your account</h2>
+                <p className="wc-sub">Connect your EOA and initialize your smart account to use the AI agent.</p>
             </div>
         );
     }
@@ -1208,32 +1121,29 @@ export default function UnifiedAgentView() {
         : activeAgent?.maxAmount || config.limit;
 
     return (
-        <div className="stage">
+        <div className="wc-page">
           {confirmDialog}
-          <div className="shell">
-                <nav className="tabs" role="tablist">
-                    {TABS.map((t) => (
-                        <button
-                            key={t.id}
-                            role="tab"
-                            aria-selected={tab === t.id}
-                            className={`tab ${tab === t.id ? "is-active" : ""} ${
-                                visited.includes(t.id) ? "is-visited" : ""
-                            }`}
-                            onClick={() => go(t.id)}
-                        >
-                            <span className="tab__num">{t.step}</span>
-                            {t.label}
-                        </button>
-                    ))}
-                    <span
-                        className="tabs__ink"
-                        style={{
-                            width: `calc(100% / ${TABS.length})`,
-                            transform: `translateX(${TABS.findIndex((t) => t.id === tab) * 100}%)`,
-                        }}
-                    />
-                </nav>
+                <div className="wc-page-head">
+                    <div className="wc-title-row">
+                        <IconTile icon={Bot} />
+                        <nav className="wc-seg" role="tablist">
+                            {TABS.map((t) => (
+                                <button
+                                    key={t.id}
+                                    role="tab"
+                                    aria-selected={tab === t.id}
+                                    className={`wc-seg__btn ${tab === t.id ? "is-active" : ""} ${
+                                        visited.includes(t.id) ? "is-visited" : ""
+                                    }`}
+                                    onClick={() => go(t.id)}
+                                >
+                                    <span className="wc-seg__num">{t.step}</span>
+                                    {t.label}
+                                </button>
+                            ))}
+                        </nav>
+                    </div>
+                </div>
 
                 <div className="panes">
                     {tab === "setup" && (
@@ -1275,7 +1185,6 @@ export default function UnifiedAgentView() {
                         </div>
                     )}
                 </div>
-            </div>
         </div>
     );
 }

@@ -442,7 +442,7 @@ button.wc-chip:disabled {
 .wc-btn--secondary {
   color: var(--text);
   background: var(--glass-strong);
-  border: 1px solid var(--glass-border-strong);
+  border: 1px solid var(--hairline);
   box-shadow: var(--elev-1);
   text-shadow: none;
   font-size: 14px;
