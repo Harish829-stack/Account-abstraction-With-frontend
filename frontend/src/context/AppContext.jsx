@@ -14,6 +14,8 @@ import {
   submitActionEvent,
   syncAccountLedger,
   upsertSmartAccount,
+  getProfile,
+  setUsername as saveUsernameRequest,
 } from "../utils/backendApi";
 import {
   getChainConfig,
@@ -238,6 +240,33 @@ export const AppProvider = ({ children }) => {
     predictAndCheck();
     return () => { active = false; };
   }, [eoaAddress, provider, expectedChainId, chainId]);
+
+  // Username (display-only label stored in the backend DB, one per wallet). `profileLoaded` stays false until the
+  // backend answered, so the "choose a username" prompt never flashes for a wallet that already has one.
+  const [username, setUsername] = useState(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  useEffect(() => {
+    if (!eoaAddress || Number(chainId) !== expectedChainId) {
+      setUsername(null);
+      setProfileLoaded(false);
+      return undefined;
+    }
+    let active = true;
+    getProfile({ ownerEoa: eoaAddress })
+      .then((profile) => {
+        if (!active) return;
+        setUsername(profile?.username ?? null);
+        setProfileLoaded(Boolean(profile));
+      })
+      .catch((error) => console.warn("Failed to load profile:", error));
+    return () => { active = false; };
+  }, [eoaAddress, chainId, expectedChainId]);
+
+  const saveUsername = async (name) => {
+    const profile = await saveUsernameRequest(name);
+    setUsername(profile?.username ?? name);
+    return profile;
+  };
 
   const [saETHBalance, setSaETHBalance] = useState("0");
   const [saUSDCBalance, setSaUSDCBalance] = useState("0");
@@ -1057,6 +1086,8 @@ export const AppProvider = ({ children }) => {
       hasWebAuthn: false,
       rawValidators: [],
     });
+    setUsername(null);
+    setProfileLoaded(false);
     setCurrentView("home");
   };
 
@@ -1187,6 +1218,7 @@ export const AppProvider = ({ children }) => {
     provider, signer, eoaAddress, chainId, expectedChainId, nativeToken, isAmoy,
     eoaETHBalance, eoaUSDCBalance,
     smartAccountAddress, setSmartAccountAddress, smartAccountStatus, isSmartAccountDeployed,
+    username, profileLoaded, saveUsername,
     financeAgentMessages, setFinanceAgentMessages, financeAgentHistory, setFinanceAgentHistory,
     saETHBalance, saUSDCBalance, saEntryPointDeposit, saOwner,
     paymasterAddress, setPaymasterAddress,

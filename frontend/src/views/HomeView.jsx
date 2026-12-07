@@ -78,11 +78,13 @@ import {
 } from "../components/DashboardFinancialWidgets";
 import AgentDemoView from "../components/AgentDemoView";
 import { GlassCard, IconTile, Chip } from "../components/glass";
+import { displayName } from "../utils/username";
 
 // ─── Connected Dashboard ──────────────────────────────────────────────────────
 function ConnectedDashboard() {
   const {
     eoaAddress,
+    username,
     eoaETHBalance,
     eoaUSDCBalance,
     smartAccountAddress,
@@ -428,7 +430,7 @@ function ConnectedDashboard() {
           <h1 className="wc-h1 flex flex-wrap items-center gap-x-2">
             <span>Welcome back,</span>
             <span className="wc-gradient-text">
-              {shortenAddress(eoaAddress)}
+              {displayName(username, shortenAddress(eoaAddress))}
             </span>
           </h1>
           <p className="wc-sub mt-1 flex items-center gap-2">

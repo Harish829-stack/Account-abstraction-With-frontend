@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule as NestConfigModule } from "@nestjs/config";
 import { AccountsModule } from "./accounts/accounts.module";
+import { ProfileModule } from "./profile/profile.module";
 import { AdminModule } from "./admin/admin.module";
 import { AgentsModule } from "./agents/agents.module";
 import { AppConfigModule } from "./config/config.module";
@@ -32,6 +33,7 @@ import { ChainReadsModule } from "./chain-reads/chain-reads.module";
     AppConfigModule,
     AdminModule,
     AccountsModule,
+    ProfileModule,
     AgentsModule,
     UserOpsModule,
     DashboardModule,

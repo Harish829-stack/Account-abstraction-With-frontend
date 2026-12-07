@@ -39,6 +39,31 @@ export async function upsertSmartAccount({ address, ownerEoa, chainId, salt = "0
   });
 }
 
+/** The signed-in wallet's profile ({ username: string | null }). Null when the backend is not configured. */
+export async function getProfile({ ownerEoa, force = false }) {
+  if (!ownerEoa) return null;
+  return cachedQuery(
+    queryKey('profile', ownerEoa),
+    () => request('/profile/me'),
+    { ttlMs: TTL.profile, force },
+  );
+}
+
+/** Uncached on purpose: the answer must reflect names taken a moment ago. */
+export async function checkUsernameAvailable(name) {
+  return request(`/profile/username-available?name=${encodeURIComponent(name)}`);
+}
+
+/** Sets the username once. Throws (with `status` 409/400) when taken, reserved, invalid or already set. */
+export async function setUsername(name) {
+  const result = await request('/profile/username', {
+    method: 'PUT',
+    body: JSON.stringify({ username: name }),
+  });
+  invalidateQueries('profile|');
+  return result;
+}
+
 export async function saveUserOperation({
   hash,
   smartAccountAddress,
