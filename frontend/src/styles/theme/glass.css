@@ -528,6 +528,7 @@ button.wc-chip:disabled {
   width: 100%;
   min-width: 0;
   min-height: 44px;
+  box-sizing: border-box;
   padding: 11px 14px;
   border-radius: var(--r-control);
   border: 1px solid var(--glass-border-strong);
@@ -544,13 +545,17 @@ button.wc-chip:disabled {
   color: var(--text-faint);
 }
 
-.wc-input:focus,
-.wc-select:focus,
-.wc-textarea:focus,
-.wc-input:focus-visible,
-.wc-select:focus-visible,
-.wc-textarea:focus-visible {
+/* Prefixed with .wc-shell so these out-rank the global
+   `.wc-shell :is(input, ...):focus-visible` outline rule; otherwise a focused
+   field shows both that outline and the soft ring below (a double border). */
+.wc-shell .wc-input:focus,
+.wc-shell .wc-select:focus,
+.wc-shell .wc-textarea:focus,
+.wc-shell .wc-input:focus-visible,
+.wc-shell .wc-select:focus-visible,
+.wc-shell .wc-textarea:focus-visible {
   outline: none;
+  outline-offset: 0;
   border-color: var(--brand-edge);
   background: var(--glass-solid);
   box-shadow: var(--inset-input), 0 0 0 3px var(--brand-ring);
@@ -561,6 +566,17 @@ button.wc-chip:disabled {
 .wc-textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* Hide native number steppers: they clutter the field and clash with the glass theme. */
+.wc-input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.wc-input[type="number"]::-webkit-outer-spin-button,
+.wc-input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .wc-input--mono { font-family: var(--font-code); }
