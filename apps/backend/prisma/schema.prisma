@@ -55,6 +55,19 @@ model AdminUser {
   addedAt DateTime @default(now())
 }
 
+/// One profile per signed-in wallet (the owner EOA), shared by every chain's smart account.
+/// The username is display-only: never used for authentication or to resolve payment recipients.
+model UserProfile {
+  /// Lowercase owner EOA (the SIWE session subject).
+  ownerEoa    String   @id
+  /// As the user typed it (display casing).
+  username    String
+  /// Lowercase form of `username`; the unique index here makes names case-insensitively unique.
+  usernameKey String   @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model SiweSession {
   id        String   @id @default(cuid())
   address   String
