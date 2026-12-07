@@ -11,9 +11,13 @@
    ========================================================================== */
 
 /* ---------- Page canvas -------------------------------------------------- */
-html:has(.wc-shell) body {
+html:has(.wc-shell) {
   background: linear-gradient(160deg, var(--bg) 0%, var(--bg-tint) 100%);
-  background-attachment: fixed;
+  background-color: var(--bg);
+}
+
+html:has(.wc-shell) body {
+  background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
 }
@@ -903,8 +907,8 @@ button.wc-chip:disabled {
 
 .wc-nav__label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.15;
 }
 
 .wc-nav__badge {

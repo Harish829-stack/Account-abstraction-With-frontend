@@ -5,3 +5,4 @@
 @import './responsive.css';
 @import './theme/tokens.css';
 @import './theme/glass.css';
+@import './theme/glass-legacy.css';

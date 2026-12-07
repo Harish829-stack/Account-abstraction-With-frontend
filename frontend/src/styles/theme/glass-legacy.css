@@ -1,0 +1,160 @@
+/* ==========================================================================
+   Wallet Copilot · glass skin for existing class names
+   --------------------------------------------------------------------------
+   Restyles classes that live in app.css / agent-ui.css / financial-agent-ui.css
+   (shared UI, Wallet Copilot tab, Admin Control tab) without renaming them, so
+   markup, ids and handlers stay exactly as they are. Everything is scoped to
+   the connected shell and reads tokens only.
+   ========================================================================== */
+
+/* ---------- Shell-level legacy blocks -------------------------------------- */
+.wc-shell > .network-alert {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin: 0;
+  color: var(--text);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--danger-edge);
+  border-radius: 20px;
+  box-shadow: var(--elev-2);
+}
+
+.wc-shell .network-alert__icon {
+  color: var(--danger-ink);
+  background: var(--danger-tint);
+}
+
+.wc-shell .network-alert__text h4 { color: var(--text); }
+.wc-shell .network-alert__text p { color: var(--text-muted); }
+
+.wc-shell .network-alert__action {
+  color: var(--text-on-brand);
+  background: var(--brand-gradient);
+  border: 0;
+  box-shadow: var(--glow-sm), var(--edge-light);
+  text-shadow: var(--text-shadow-on-brand);
+  font-weight: 600;
+}
+
+.wc-shell .wallet-card {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-2);
+  color: var(--text);
+}
+
+.wc-shell .wallet-card:hover {
+  border-color: var(--glass-border);
+  background: var(--glass);
+  box-shadow: var(--elev-3);
+}
+
+.wc-shell .network-blocked-state h2 { color: var(--text); }
+.wc-shell .network-blocked-state p { color: var(--text-muted); }
+.wc-shell .network-blocked-state svg { color: var(--warning-ink); }
+
+.wc-shell .route-loading {
+  color: var(--text-muted);
+}
+
+/* ---------- Generic legacy buttons ----------------------------------------- */
+html:has(.wc-shell) .btn {
+  border-radius: var(--r-control);
+  font-family: var(--font-ui);
+  transition: transform 120ms ease, box-shadow var(--t-fast) ease, background var(--t-fast) ease;
+}
+
+html:has(.wc-shell) .btn-primary {
+  color: var(--text-on-brand);
+  background: var(--brand-gradient);
+  box-shadow: var(--glow), var(--edge-light);
+  text-shadow: var(--text-shadow-on-brand);
+}
+
+html:has(.wc-shell) .btn-primary:hover:not(:disabled) {
+  background: var(--brand-gradient);
+  box-shadow: var(--glow), var(--edge-light);
+  transform: translateY(-1px);
+}
+
+html:has(.wc-shell) .btn-secondary,
+html:has(.wc-shell) .btn-ghost,
+html:has(.wc-shell) .btn-muted {
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--elev-1);
+}
+
+html:has(.wc-shell) .btn-secondary:hover:not(:disabled),
+html:has(.wc-shell) .btn-ghost:hover:not(:disabled),
+html:has(.wc-shell) .btn-muted:hover:not(:disabled) {
+  color: var(--brand-ink);
+  background: var(--glass-solid);
+  border-color: var(--glass-border-strong);
+}
+
+html:has(.wc-shell) .btn-danger {
+  color: var(--danger-ink);
+  background: var(--danger-tint);
+  border: 1px solid var(--danger-edge);
+}
+
+html:has(.wc-shell) .btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, white);
+  border-color: var(--danger-edge);
+}
+
+/* ---------- Global loader --------------------------------------------------- */
+html:has(.wc-shell) .global-loader-spinner {
+  border-color: var(--brand-tint);
+  border-left-color: var(--brand-deep);
+}
+
+/* ---------- Toasts (rendered outside the shell) ------------------------------ */
+html:has(.wc-shell) .toast-item {
+  color: var(--text);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-tile);
+  box-shadow: var(--elev-3);
+}
+
+html:has(.wc-shell) .toast-success { border-left: 4px solid var(--success); }
+html:has(.wc-shell) .toast-success .toast-icon { color: var(--success-ink); }
+html:has(.wc-shell) .toast-error { border-left: 4px solid var(--danger); }
+html:has(.wc-shell) .toast-error .toast-icon { color: var(--danger-ink); }
+html:has(.wc-shell) .toast-info { border-left: 4px solid var(--brand); }
+html:has(.wc-shell) .toast-info .toast-icon { color: var(--brand-ink); }
+html:has(.wc-shell) .toast-item .toast-icon svg { color: inherit; }
+html:has(.wc-shell) .toast-item::after { background: var(--brand-gradient-wide); opacity: 0.6; }
+html:has(.wc-shell) .toast-message { color: var(--text); }
+html:has(.wc-shell) .toast-close { color: var(--text-muted); }
+html:has(.wc-shell) .toast-close:hover { color: var(--text); background: var(--brand-hover); }
+html:has(.wc-shell) .toast-item a,
+html:has(.wc-shell) .toast-item button:not(.toast-close) { color: var(--brand-ink); }
+
+/* ---------- Confirm dialog (portalled) ------------------------------------------ */
+html:has(.wc-shell) .confirm-dialog__backdrop {
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+html:has(.wc-shell) .confirm-dialog {
+  color: var(--text);
+  background: var(--glass-solid);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-3);
+}
+
+html:has(.wc-shell) .confirm-dialog h2 { color: var(--text); }
+html:has(.wc-shell) .confirm-dialog p { color: var(--text-muted); }

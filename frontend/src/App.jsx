@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useAppContext } from './context/AppContext';
 import Navbar from './components/Navbar';
+import Sidebar from './components/Sidebar';
 import HomeView from './views/HomeView';
 import { AlertTriangle } from 'lucide-react';
 import { getDefaultChainId, getDefaultChainName, getSupportedChainIds } from './config/chains';
@@ -63,14 +64,13 @@ function App() {
   const renderGlobalLoader = () => {
     if (!isTxLoading) return null;
     return (
-      <div style={{
+      <div className="wc-overlay" style={{
         position: 'fixed', inset: 0, zIndex: 9999,
-        background: 'rgba(7, 9, 14, 0.86)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
       }}>
-        <div className="wallet-card flex flex-col items-center justify-center text-center max-w-sm w-full py-8 px-6 shadow-2xl animate-fade-in" style={{ border: '1px solid rgba(0, 245, 155, 0.24)' }}>
+        <div className="wc-dialog flex flex-col items-center justify-center text-center max-w-sm w-full py-8 px-6 animate-fade-in">
           <div className="global-loader-spinner"></div>
-          <h3 style={{ marginTop: '1.5rem', color: '#f8fafc', fontWeight: 800, fontSize: '1.25rem' }}>
+          <h3 style={{ marginTop: '1.5rem', color: 'var(--text)', fontWeight: 800, fontSize: '1.25rem' }}>
             {txLoadingMessage || 'Processing Transaction...'}
           </h3>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '0.5rem', fontWeight: 500 }}>
@@ -82,7 +82,14 @@ function App() {
   };
 
   return (
-    <div className={isConnected ? "min-h-screen animate-fade-in relative" : "min-h-screen animate-fade-in relative"}>
+    <div className={isConnected ? "wc-shell animate-fade-in" : "min-h-screen animate-fade-in relative"}>
+      {isConnected && (
+        <div className="wc-orbs" aria-hidden="true">
+          <span className="wc-orb wc-orb--peach" />
+          <span className="wc-orb wc-orb--amber" />
+          <span className="wc-orb wc-orb--coral" />
+        </div>
+      )}
       {isNetworkMismatch && (
         <div className="network-alert">
           <div className="network-alert__content">
@@ -105,12 +112,16 @@ function App() {
         </div>
       )}
 
-      {isConnected && <Navbar />}
-      <main className={isConnected && currentView !== "home" ? "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 animate-fade-in" : "animate-fade-in"}>
-        <Suspense fallback={<div className="wallet-card route-loading" role="status">Loading view…</div>}>
-          {renderCurrentView()}
-        </Suspense>
-      </main>
+      {/* Navigation now lives in the sidebar; Disconnect moved to its footer. */}
+      {isConnected && <Sidebar />}
+      <div className={isConnected ? "wc-content" : undefined}>
+        {isConnected && <Navbar />}
+        <main className={isConnected ? "wc-main animate-fade-in" : "animate-fade-in"}>
+          <Suspense fallback={<div className="wallet-card route-loading" role="status">Loading view…</div>}>
+            {renderCurrentView()}
+          </Suspense>
+        </main>
+      </div>
       {renderGlobalLoader()}
     </div>
   );
