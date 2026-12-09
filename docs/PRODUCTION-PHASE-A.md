@@ -45,3 +45,15 @@ hosting headers. No contract, migration or API-shape changes.
   old OpenZeppelin copies via Chainlink and Uniswap); reported in CI, not blocking.
 - A Groq API key was committed in `chatbot.txt` (commit fb1bc2d, 2026-07-09; no current branch contains it). Revoke it.
 - CSP is report-only; switch to enforcing after checking the browser console on staging for violations.
+
+## Secrets found in old git history (rotate; not in current code)
+
+The first full-history gitleaks run (CI run #9, 2026-12-09) reported 104 findings over 200 commits. Most come from a
+`chatbot-server/node_modules` that was committed in early history and from public test keys. CI now scans only the
+commits each PR or push adds. These real secrets remain in history and must be rotated (rewriting history is not planned):
+
+| Secret | Where (history only) | Action |
+|---|---|---|
+| Infura project IDs `a710…`, `423f…`, `51aa…`, `86b7…` | `patch_envs.cjs`, `testRecovery.cjs`, old `frontend/src/context/AppContext.jsx` | Delete these keys in the Infura dashboard (the app now uses Alchemy/backend RPC). |
+| Private key `5aaf…` (address `0x878344AF84A404439Ea37cFB9b30DeFd7938741C`) | `testRecovery.cjs` (deleted 2026-09) | Treat as public: move any funds on any chain, never reuse it as an owner, guardian, deployer or paymaster key. |
+| Groq API key | `chatbot.txt` (commit fb1bc2d, not on current branches) | Revoke in the Groq console; if it is the live key, set a new one in Railway first. |
