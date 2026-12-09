@@ -1,4 +1,17 @@
 require('dotenv').config();
+const { assertStartupEnv, createRequestRateLimit, createUserRateLimit } = require('./httpLimits');
+try {
+    assertStartupEnv();
+} catch (error) {
+    process.exit(1);
+}
+process.on('unhandledRejection', (reason) => {
+    console.error('[process] Unhandled promise rejection:', reason instanceof Error ? reason.stack || reason.message : reason);
+});
+process.on('uncaughtException', (error) => {
+    console.error('[process] Uncaught exception, exiting:', error.stack || error.message);
+    process.exit(1);
+});
 const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
@@ -64,31 +77,6 @@ const parseCorsOrigins = () => {
     return ['http://localhost:5173', 'http://127.0.0.1:5173'];
 };
 
-const createRateLimiter = () => {
-    const maxRequests = Number(process.env.RATE_LIMIT_MAX || 0);
-    if (!Number.isFinite(maxRequests) || maxRequests <= 0) return null;
-    const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 60000);
-    const hits = new Map();
-    setInterval(() => {
-        const now = Date.now();
-        for (const [key, value] of hits) if (value.resetAt <= now) hits.delete(key);
-    }, Math.max(windowMs, 10000)).unref();
-    return (req, res, next) => {
-        const now = Date.now();
-        const key = req.ip || req.socket.remoteAddress || 'unknown';
-        const current = hits.get(key);
-        const bucket = current && current.resetAt > now
-            ? current
-            : { count: 0, resetAt: now + windowMs };
-        bucket.count += 1;
-        hits.set(key, bucket);
-        if (bucket.count > maxRequests) {
-            return res.status(429).json({ error: 'Too many requests' });
-        }
-        next();
-    };
-};
-
 app.use(cors({
     origin: parseCorsOrigins(),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -96,7 +84,10 @@ app.use(cors({
 }));
 app.options('/{*splat}', cors());
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
-const rateLimiter = createRateLimiter();
+// Shared state: Redis when REDIS_URL is set (several replicas, restarts), memory otherwise (production requires Redis).
+const kv = createStore();
+// Per-client limit shared across replicas (RATE_LIMIT_MAX per RATE_LIMIT_WINDOW_MS, default 120/min; 0 turns it off).
+const rateLimiter = createRequestRateLimit(kv);
 if (rateLimiter) app.use(rateLimiter);
 
 // Financial GET routes carry the chain in the path (/financial/portfolio/:chainId/...).
@@ -115,8 +106,6 @@ app.use('/api', (req, res, next) => {
 // Bounded model calls: a hung LLM request must not hold the HTTP request (and the account lock) forever.
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, timeout: Number(process.env.GROQ_TIMEOUT_MS || 30000), maxRetries: 1 });
 const providerFor = createProviderCache();
-// Shared state: Redis when REDIS_URL is set (several replicas, restarts), memory otherwise.
-const kv = createStore();
 const withAccountLock = createLock(kv, { ttlMs: 30_000, waitMs: Number(process.env.ACCOUNT_LOCK_WAIT_MS || 15_000) });
 const idempotency = createIdempotency(kv);
 // Conversation memory (1h idle / 8h cap). Context only: balances and policies always come from the backend.
@@ -488,7 +477,7 @@ app.post('/api/agent/sync/:smartAccountAddress', async (req, res) => {
 });
 
 // Main chat execution
-const chatLimiter = createUserRateLimiter(Number(process.env.CHAT_RATE_LIMIT_PER_MINUTE || 20));
+const chatLimiter = createUserRateLimit(kv, Number(process.env.CHAT_RATE_LIMIT_PER_MINUTE || 20));
 app.post('/api/chat', async (req, res) => {
     const { message, smartAccountAddress, agentAddress, chainId } = req.body || {};
     if (typeof message !== 'string' || !message.trim() || !smartAccountAddress) {
@@ -504,7 +493,7 @@ app.post('/api/chat', async (req, res) => {
         return res.status(400).json({ error: 'Invalid smartAccountAddress or agentAddress' });
     }
     // Each chat may call the model and send transactions: cap it per signed-in wallet, not only per IP.
-    if (!chatLimiter(req.auth?.address || req.ip)) {
+    if (!(await chatLimiter(req.auth?.address || req.ip))) {
         return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Please wait a moment.' });
     }
 
@@ -711,7 +700,7 @@ const PENDING_ERRORS = Object.freeze({
 app.post('/api/chat/actions/:id/confirm', async (req, res) => {
     const { smartAccountAddress, chainId } = req.body || {};
     if (!normalizeAddress(smartAccountAddress)) return res.status(400).json({ error: 'Invalid smartAccountAddress' });
-    if (!chatLimiter(req.auth?.address || req.ip)) return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Please wait a moment.' });
+    if (!(await chatLimiter(req.auth?.address || req.ip))) return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Please wait a moment.' });
     const requestedChainId = Number(chainId || defaultChainId);
     const localChain = chainRegistry.get(requestedChainId);
     if (!localChain) return res.status(400).json({ code: 'WRONG_NETWORK', error: `Chain ${requestedChainId} is not enabled.` });
@@ -1108,22 +1097,6 @@ async function getEthPriceUsd(chainId) {
     return null;
 }
 
-function createUserRateLimiter(perMinute) {
-    const limit = Number.isFinite(perMinute) && perMinute > 0 ? perMinute : 20;
-    const hits = new Map();
-    setInterval(() => {
-        const now = Date.now();
-        for (const [key, value] of hits) if (value.resetAt <= now) hits.delete(key);
-    }, 60_000).unref();
-    return (key) => {
-        const now = Date.now();
-        const entry = hits.get(key);
-        const bucket = entry && entry.resetAt > now ? entry : { count: 0, resetAt: now + 60_000 };
-        bucket.count += 1;
-        hits.set(key, bucket);
-        return bucket.count <= limit;
-    };
-}
 
 // Financial assistant (formerly the separate financial-agent service): same auth, chain checks and shared store.
 app.use(createFinancialRouter({ kv }));

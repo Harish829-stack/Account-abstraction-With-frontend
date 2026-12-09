@@ -118,6 +118,28 @@ export class RedisService implements OnModuleDestroy {
   }
 
   /**
+   * Fixed-window counter shared by every replica (general request rate limit). Returns the count in the current window
+   * and the window's remaining time, or null when Redis is not configured or unreachable so the caller can fall back
+   * (the HTTP limiter fails open to a per-process window; security limits use authRateLimit, which fails closed).
+   */
+  async rateLimit(key: string, windowMs: number): Promise<{ count: number; resetMs: number } | null> {
+    if (!this.client) return null;
+    try {
+      await this.connect();
+      const [count, ttl] = await this.client.eval(
+        "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; "
+        + "return { n, redis.call('PTTL', KEYS[1]) }",
+        1, key, windowMs
+      ) as [number, number];
+      return { count: Number(count), resetMs: Number(ttl) > 0 ? Number(ttl) : windowMs };
+    } catch (error) {
+      getDependencyGate().failure("redis", error);
+      throttled(this.outages, "rate-limit", `Redis rate limit unavailable: ${(error as Error).message}`, (line) => this.logger.warn(line));
+      return null;
+    }
+  }
+
+  /**
    * Distributed lease: SET key token NX PX ttl. Returns "acquired", "held" (someone else has it) or "unavailable"
    * (Redis not configured or unreachable) so callers decide whether to fail open or closed.
    */
