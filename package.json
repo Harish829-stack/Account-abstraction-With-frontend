@@ -38,5 +38,8 @@
     "excessively-safe-call": "github:nomad-xyz/ExcessivelySafeCall",
     "sentinellist": "github:rhinestonewtf/sentinellist#v1.0.0",
     "solady": "github:vectorized/solady#v0.1.9"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25"
   }
 }

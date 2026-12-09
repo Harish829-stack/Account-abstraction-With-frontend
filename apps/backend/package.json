@@ -47,5 +47,13 @@
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
+  },
+  "overrides": {
+    "ws": "^8.23.0",
+    "effect": "^3.22.6",
+    "deepmerge-ts": "^8.0.2"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25"
   }
 }
