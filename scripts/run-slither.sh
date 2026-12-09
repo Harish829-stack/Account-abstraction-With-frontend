@@ -6,7 +6,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OUT=slither-out; mkdir -p "$OUT"
-REMAPS="$(grep -v '^$' remappings.txt | tr '\n' ' ')"
+# No trailing space: crytic-compile splits this string on " " and would pass an empty argument to solc.
+REMAPS="$(grep -v '^[[:space:]]*$' remappings.txt | paste -sd' ' -)"
 FILES=(
   contracts/Erc20Paymaster.sol
   contracts/SocialRecoveryValidator.sol
