@@ -75,4 +75,5 @@ async function expectRevert(promise, text, ...ifaces) {
   }
   assert.fail(`expected revert${text ? ` containing "${text}"` : ''}, but the call succeeded`);
 }
-module.exports = { ethers, provider, signers, load, deploy, loadEntryPoint, snapshot, revert, increaseTime, now, expectRevert, REPO };
+const wallets = KEYS.map((k) => new ethers.Wallet(k));
+module.exports = { ethers, provider, signers, wallets, load, deploy, loadEntryPoint, snapshot, revert, increaseTime, now, expectRevert, REPO };
