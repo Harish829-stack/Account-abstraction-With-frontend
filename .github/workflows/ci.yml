@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: "22"
+  NODE_VERSION: "24"
 
 jobs:
   backend:
@@ -102,7 +102,51 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
       - run: npx eslint src --quiet
+      - run: npm test
       - run: npx vite build
+
+  # Supply chain and secrets. Blocking: known high/critical advisories in deployed services, committed secrets, and the
+  # obfuscated payload that infected this repository twice (Nov 2026).
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: No obfuscated payloads in tracked source
+        run: scripts/check-obfuscated-payload.sh
+      - name: npm audit (production dependencies of deployed services, high and above)
+        run: |
+          status=0
+          for dir in apps/backend chatbot-server frontend packages/smart-sessions; do
+            echo "::group::$dir"
+            (cd "$dir" && npm audit --omit=dev --audit-level=high) || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+      - name: npm audit (contract tooling at the root, report only)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Secret scan (gitleaks, full history)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --no-banner -c /repo/.gitleaks.toml
+
+  # The images Railway builds must build here first.
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - { name: backend, dockerfile: apps/backend/Dockerfile }
+          - { name: chatbot, dockerfile: chatbot-server/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.service.name }} image
+        run: docker build -f ${{ matrix.service.dockerfile }} -t aa-${{ matrix.service.name }}:ci .
+      - name: Runs as a non-root user on Node 24
+        run: |
+          test "$(docker run --rm --entrypoint id aa-${{ matrix.service.name }}:ci -u)" != "0"
+          docker run --rm --entrypoint node aa-${{ matrix.service.name }}:ci -e "process.exit(process.versions.node.startsWith('24.') ? 0 : 1)"
 
   agent-evals-live:
     # Real model, production prompt and tools. Runs weekly, on demand, and on pull requests that touch the agent.
