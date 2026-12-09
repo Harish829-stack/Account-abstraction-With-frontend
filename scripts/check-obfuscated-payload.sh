@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 mapfile -d '' files < <(git ls-files -z -- '*.js' '*.cjs' '*.mjs' '*.jsx' '*.ts' '*.tsx' '*.json' '*.sol' '*.sh' '*.yml' '*.yaml' \
-  ':!:**/package-lock.json' ':!:package-lock.json')
+  ':!:**/package-lock.json' ':!:package-lock.json' ':!:scripts/check-obfuscated-payload.sh')
 
 found=0
 check() {
@@ -21,8 +21,9 @@ check() {
 }
 
 check "Code hidden after 200+ spaces" ' {200,}[^ ]'
-check "Payload marker global.o=" "global\.o *= *['\"]"
-check "Payload marker _\$_ decoder" '_\$_[0-9a-f]{4} *= *\(function'
+# This script is excluded above: its own patterns would otherwise match themselves.
+check "Payload marker (global.o assignment)" "global\.o *= *['\"]"
+check "Payload marker (_\$_ decoder)" '_\$_[0-9a-f]{4} *= *\(function'
 check "Injected createRequire shim" 'global\.(require|module) *= *createRequire'
 
 if [ "$found" -ne 0 ]; then
