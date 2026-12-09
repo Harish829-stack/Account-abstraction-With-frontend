@@ -217,6 +217,6 @@ jobs:
         run: |
           if [ -z "$GROQ_API_KEY" ]; then echo "GROQ_API_KEY secret not set: skipping live evals"; exit 0; fi
           node evals/run.js --repeat 2 --json eval-report.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         if: always()
         with: { name: agent-eval-report, path: chatbot-server/eval-report.json, if-no-files-found: ignore }
