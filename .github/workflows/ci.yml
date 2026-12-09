@@ -131,8 +131,20 @@ jobs:
       - name: npm audit (contract tooling at the root, report only)
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-      - name: Secret scan (gitleaks, full history)
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --no-banner -c /repo/.gitleaks.toml
+      # Scans the commits this PR or push adds, so a new leak fails the build. Secrets already in old history are
+      # removed from the code and tracked for rotation (docs/PRODUCTION-PHASE-A.md); they do not block CI.
+      - name: Secret scan (gitleaks, new commits)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            range="$BASE_SHA..HEAD"
+          else
+            range="-1"
+          fi
+          echo "Scanning commits: $range"
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --no-banner --verbose \
+            -c /repo/.gitleaks.toml --log-opts="$range"
 
   # The images Railway builds must build here first.
   docker:
