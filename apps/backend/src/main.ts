@@ -5,6 +5,7 @@ import { AppModule } from "./app.module";
 import { assertValidEnv } from "./config/env.validation";
 import { createHttpRateLimit } from "./common/http-rate-limit";
 import { RedisService } from "./redis/redis.service";
+import { observeHttp } from "./metrics/metrics";
 
 type RequestLike = {
   ip?: string;
@@ -85,7 +86,9 @@ async function bootstrap() {
     const started = Date.now();
     res.on("finish", () => {
       // Path without the query string: query values (addresses, hashes) stay out of the logs.
-      logger.log(`${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${Date.now() - started}ms`);
+      const ms = Date.now() - started;
+      logger.log(`${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${ms}ms`);
+      observeHttp(req.method, req.route?.path, res.statusCode, ms / 1000);
     });
     next();
   });

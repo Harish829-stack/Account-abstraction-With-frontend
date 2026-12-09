@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { randomUUID } from "node:crypto";
 import * as ss from "@aa/smart-sessions";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
@@ -70,7 +71,7 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    if (!this.config.enabled) return;
+    if (!this.config.enabled || !runsBackgroundWork()) return;
     if (!this.config.manage) {
       if (this.config.manageProblem) this.logger.warn(`Managed Alchemy webhooks are off: ${this.config.manageProblem}. Hand-made webhooks still deliver; new accounts are not registered.`);
       return;

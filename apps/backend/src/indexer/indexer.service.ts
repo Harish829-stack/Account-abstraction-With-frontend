@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import * as ss from "@aa/smart-sessions";
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from "@nestjs/common";
 import type { Chain, SmartAccount } from "@prisma/client";
@@ -16,7 +17,7 @@ const HASH_TOPIC = /^0x[0-9a-f]{64}$/i;
 @Injectable()
 export class IndexerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(IndexerService.name);
-  private readonly enabled = process.env.USEROP_INDEXER_ENABLED !== "false";
+  private readonly enabled = process.env.USEROP_INDEXER_ENABLED !== "false" && runsBackgroundWork();
   /**
    * With webhooks on and reachable, the poll is only the safety net (webhooks cover zero-value UserOperations poorly and
    * can be dropped), so it runs on the slower backup interval. While the webhook URL does not answer (see
