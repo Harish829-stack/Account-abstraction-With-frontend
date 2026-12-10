@@ -25,6 +25,7 @@
     "@nestjs/platform-express": "^11.1.6",
     "@prisma/client": "^6.16.2",
     "@prometheus-io/client": "^0.16.1",
+    "@sentry/node": "11.25.0",
     "ethers": "^6.17.0",
     "ioredis": "^5.7.0",
     "reflect-metadata": "^0.2.2",

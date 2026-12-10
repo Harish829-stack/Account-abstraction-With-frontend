@@ -101,6 +101,17 @@ export function validateEnv(env: Env = process.env): EnvProblem[] {
   const metricsToken = env.METRICS_TOKEN;
   if (metricsToken !== undefined && metricsToken !== "" && metricsToken.trim().length < 32) add("METRICS_TOKEN", "must be at least 32 characters when set");
 
+  const dsn = env.SENTRY_DSN?.trim();
+  if (dsn) {
+    try {
+      if (new URL(dsn).protocol !== "https:") add("SENTRY_DSN", "must be an https URL");
+    } catch {
+      add("SENTRY_DSN", "must be a valid URL");
+    }
+  }
+  const traces = env.SENTRY_TRACES_SAMPLE_RATE;
+  if (traces !== undefined && traces !== "" && !(Number(traces) >= 0 && Number(traces) <= 1)) add("SENTRY_TRACES_SAMPLE_RATE", "must be a number between 0 and 1");
+
   return problems;
 }
 
