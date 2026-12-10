@@ -7,7 +7,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 OUT=slither-out; mkdir -p "$OUT"
 # No trailing space: crytic-compile splits this string on " " and would pass an empty argument to solc.
-REMAPS="$(grep -v '^[[:space:]]*$' remappings.txt | paste -sd' ' -)"
+# remappings.txt covers the vendored libraries; Hardhat resolves these two scoped npm packages on its own, Slither needs them spelled out.
+REMAPS="$(grep -v '^[[:space:]]*$' remappings.txt | paste -sd' ' -) @chainlink/=node_modules/@chainlink/ @account-abstraction/=node_modules/@account-abstraction/"
 FILES=(
   contracts/Erc20Paymaster.sol
   contracts/SocialRecoveryValidator.sol
@@ -27,4 +28,25 @@ for f in "${FILES[@]}"; do
     --exclude-informational --exclude-optimization --fail-none \
     --json "$OUT/$name.json" || status=$?
 done
+
+# Readable summary for the job page (and for the terminal): findings per contract, by impact and detector.
+python3 - "$OUT" <<'PY'
+import glob, json, os, sys, collections
+out = sys.argv[1]
+rows, total = [], collections.Counter()
+for path in sorted(glob.glob(os.path.join(out, "*.json"))):
+    name = os.path.basename(path)[:-5]
+    try:
+        detectors = (json.load(open(path)).get("results") or {}).get("detectors") or []
+    except Exception as e:
+        rows.append(f"| {name} | could not read report: {e} |"); continue
+    by = collections.Counter((d["impact"], d["check"]) for d in detectors)
+    for (impact, check), n in sorted(by.items()): total[impact] += n
+    rows.append(f"| {name} | " + (", ".join(f"{c} ({i}) x{n}" for (i, c), n in sorted(by.items())) or "none") + " |")
+md = "### Slither (report-only)\n\n| Contract | Findings (detector, impact, count) |\n|---|---|\n" + "\n".join(rows)
+md += "\n\nTotals by impact: " + (", ".join(f"{k} {v}" for k, v in sorted(total.items())) or "none") + "\n"
+print(md)
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(md)
+PY
 exit $status
