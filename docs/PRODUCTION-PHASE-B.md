@@ -8,7 +8,7 @@ the new contract tests and Slither job touch no deployed code.
 
 | Area | Change |
 |---|---|
-| Contract tests | `test/contracts/*.test.cjs` (node:test + ethers on a throwaway Hardhat chain): paymaster 37, social recovery 18, multisig + factory 26, CREATE3 7, WebAuthn 8 = **96 tests**. Run: `npx hardhat compile && scripts/run-contract-tests.sh`. CI job `contracts` (blocking). |
+| Contract tests | `test/contracts/*.test.cjs` (node:test + ethers on a throwaway Hardhat chain): paymaster 37, social recovery 18, multisig + factory 26, CREATE3 7, WebAuthn 8 = **97 tests**. Run: `npx hardhat compile && scripts/run-contract-tests.sh`. CI job `contracts` (blocking). |
 | Static analysis | `scripts/run-slither.sh`, CI job `slither` (Slither 0.11.6, report-only, uploads `slither-out/`). **Not run locally** (the sandbox cannot download solc): triage the first CI report, then gate. |
 | Worker split | `PROCESS_ROLE=all\|api\|worker`. `api` starts no polling loops or event consumers; `worker` runs them (Redis leases make several replicas safe). Webhook HTTP ingestion stays on every role. Needs `REDIS_URL` (the event bus is Redis Streams; SSE clients on `api` replicas see events published by `worker`). |
 | Metrics | `GET /metrics`, **404 unless `METRICS_TOKEN` (>= 32 chars) is set**, then `Authorization: Bearer <token>`. `http_request_duration_seconds{method,route,status_class}`, `http_rate_limited_total`, `dependency_up{dependency}`, `dependency_consecutive_failures{dependency}`, `process_role_info{role}`, Node runtime metrics. Library: `@prometheus-io/client` 0.16.1 (`prom-client` 15.x is deprecated in its favour). |
@@ -16,7 +16,7 @@ the new contract tests and Slither job touch no deployed code.
 
 ## Contract findings (from reading the code and from the tests)
 
-Nothing here lets a third party take funds. Items 1-2 are pinned as `KNOWN ISSUE` tests that will fail (on purpose) when fixed.
+Nothing here lets a third party take funds. Items 1, 2 and 7 were fixed afterwards (see "Follow-up commits"); the rest are open.
 
 | # | Contract | Severity | Finding |
 |---|---|---|---|
@@ -65,7 +65,20 @@ Starter alerts: `dependency_up == 0` for 2m (page); `sum(rate(http_request_durat
 |---|---|
 | KMS key custody switch (`AGENT_KEY_PROVIDER=aws-kms-*`) | Needs an AWS account/key and a data migration for existing `SessionKey` rows; the code path and its unit test exist, no failover/rotation drill was run. |
 | Managed Postgres with PITR, restore drill | Infrastructure change on Railway/another host; needs your decision and a maintenance window. |
-| Domain metrics (paymaster deposit, price-feed age, queue depth, tracker lag) | Next: they need chain/DB reads on a timer; build behind the same `/metrics`. |
-| Traces and error tracking (OpenTelemetry, Sentry) | Next. |
+| Domain metrics | Database-derived ones done (follow-up). Paymaster deposit and price-feed age still open: they need chain RPC, see `docs/RUNBOOK-PHASE-B-OPS.md` section 4. |
+| Traces | Error tracking done (opt-in Sentry). Distributed tracing across services not done. |
 | Prisma 7 + single schema, CSP enforce | Phase B part 3. |
 | Slither triage, Foundry fuzz/invariant tests, external audit | Slither after the first CI report; audit before mainnet (Phase C). |
+
+## Follow-up commits (same branch, after the first PR run)
+
+| Change | Detail |
+|---|---|
+| Paymaster findings 1 and 2 fixed | `Erc20Paymaster.sol` tracks every token ever added in a private `_knownToken` mapping. A paused token can no longer be added twice, and a 0-decimals token can be paused, re-fed and re-priced. Public ABI unchanged. **Source change only:** an already deployed paymaster is not affected; the fix applies on the next deployment. The two KNOWN ISSUE tests became regression tests (97 tests; both new tests fail against the old contract). |
+| Finding 7 fixed | `@openzeppelin/contracts-upgradeable` 4.9.6 declared in `package.json` and the lockfile. |
+| Domain metrics | `webhook_events{status}`, `webhook_oldest_pending_age_seconds`, `userops_pending`, `userops_oldest_pending_age_seconds`, `chain_last_indexed_block`/`chain_last_sync_age_seconds`/`chain_sync_error{chain_id}`, `service_heartbeat_age_seconds{name}`, `domain_metrics_up`. Read from the database (no RPC), cached 15 s. |
+| Error tracking | Opt-in `SENTRY_DSN` with `@sentry/node` 11.25.0; request data collection off and events scrubbed; `.env.example` documents `PROCESS_ROLE`, `METRICS_TOKEN`, `SENTRY_*`. |
+| Slither | Fixed two script bugs (trailing-space remap, scoped npm packages), added a findings summary and `docs/SLITHER-TRIAGE.md`. The paymaster is not triaged until the next CI run. |
+| Runbook | `docs/RUNBOOK-PHASE-B-OPS.md`: KMS switch, Postgres PITR and restore drill, error tracking, alert rules. Procedures only; not executed. |
+
+Test totals at this point: 97 contract tests, 486 backend tests (1 suite skipped as before).
