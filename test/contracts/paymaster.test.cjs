@@ -331,20 +331,33 @@ test('admin: tokens can be paused and re-enabled', async () => {
   assert.equal((await env.pm.tokenConfigs(tok)).enabled, true);
 });
 
-test('KNOWN ISSUE (low): a paused token can be addToken()-ed again, listing it twice in supportedTokens', async () => {
+test('a paused token cannot be added again (no duplicate in supportedTokens); re-enable with setTokenEnabled', async () => {
   const tok = await env.token.getAddress();
   await (await env.pm.setTokenEnabled(tok, false)).wait();
-  await (await env.pm.addToken(tok, await env.tokenFeed.getAddress(), 1n)).wait(); // "already added" only guards ENABLED tokens
-  assert.equal(await env.pm.supportedTokenCount(), 2n);
-  assert.equal(await env.pm.supportedTokens(0), await env.pm.supportedTokens(1));
+  await expectRevert(env.pm.addToken(tok, await env.tokenFeed.getAddress(), 1n), 'PM: already added');
+  assert.equal(await env.pm.supportedTokenCount(), 1n);
+  await (await env.pm.setTokenEnabled(tok, true)).wait();
+  assert.equal((await env.pm.tokenConfigs(tok)).enabled, true);
 });
 
-test('KNOWN ISSUE (low): a 0-decimals token can be added but never paused (setTokenEnabled keys "known" on decimals > 0)', async () => {
+test('a 0-decimals token can be paused, re-fed and re-priced like any other token', async () => {
   const t = await deploy(art.decToken, ['Zero', 'Z0', 0]);
   const tokAddr = await t.getAddress();
-  await (await env.pm.addToken(tokAddr, await env.tokenFeed.getAddress(), 1n)).wait();
-  await expectRevert(env.pm.setTokenEnabled(tokAddr, false), 'PM: unknown token');
-  await expectRevert(env.pm.updateTokenFeed(tokAddr, await env.tokenFeed.getAddress()), 'PM: unknown token');
+  const feed = await env.tokenFeed.getAddress();
+  await (await env.pm.addToken(tokAddr, feed, 1n)).wait();
+  await (await env.pm.setTokenEnabled(tokAddr, false)).wait();
+  assert.equal((await env.pm.tokenConfigs(tokAddr)).enabled, false);
+  await (await env.pm.updateTokenFeed(tokAddr, feed)).wait();
+  await (await env.pm.setMinTokenPriceUsd(tokAddr, 2n)).wait();
+  assert.equal((await env.pm.tokenConfigs(tokAddr)).minTokenPriceUsd, 2n);
+  await expectRevert(env.pm.addToken(tokAddr, feed, 1n), 'PM: already added');
+});
+
+test('operations on a never-added token still report "unknown token"', async () => {
+  const stranger = ethers.Wallet.createRandom().address;
+  await expectRevert(env.pm.setTokenEnabled(stranger, false), 'PM: unknown token');
+  await expectRevert(env.pm.updateTokenFeed(stranger, await env.tokenFeed.getAddress()), 'PM: unknown token');
+  await expectRevert(env.pm.setMinTokenPriceUsd(stranger, 1n), 'PM: unknown token');
 });
 
 // ───────────────────────────── funds ─────────────────────────────
