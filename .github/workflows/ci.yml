@@ -106,9 +106,9 @@ jobs:
         run: scripts/run-contract-tests.sh
 
   slither:
-    # Report-only until the first findings are triaged (see scripts/run-slither.sh).
+    # Blocking for NEW High/Medium findings: every finding seen so far was triaged (docs/SLITHER-TRIAGE.md) and is listed
+    # with its reason in slither-accepted.json. Low findings are reported in the job summary but never block.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -123,6 +123,8 @@ jobs:
           solc-select use 0.8.27
       - name: Slither on the custom contracts
         run: scripts/run-slither.sh
+      - name: Gate on new High/Medium findings
+        run: python3 scripts/slither-gate.py slither-out slither-accepted.json
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: slither-report, path: slither-out/ }

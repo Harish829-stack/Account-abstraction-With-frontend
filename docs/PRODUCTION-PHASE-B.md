@@ -78,7 +78,7 @@ Starter alerts: `dependency_up == 0` for 2m (page); `sum(rate(http_request_durat
 | Finding 7 fixed | `@openzeppelin/contracts-upgradeable` 4.9.6 declared in `package.json` and the lockfile. |
 | Domain metrics | `webhook_events{status}`, `webhook_oldest_pending_age_seconds`, `userops_pending`, `userops_oldest_pending_age_seconds`, `chain_last_indexed_block`/`chain_last_sync_age_seconds`/`chain_sync_error{chain_id}`, `service_heartbeat_age_seconds{name}`, `domain_metrics_up`. Read from the database (no RPC), cached 15 s. |
 | Error tracking | Opt-in `SENTRY_DSN` with `@sentry/node` 11.25.0; request data collection off and events scrubbed; `.env.example` documents `PROCESS_ROLE`, `METRICS_TOKEN`, `SENTRY_*`. |
-| Slither | Fixed two script bugs (trailing-space remap, scoped npm packages), added a findings summary and `docs/SLITHER-TRIAGE.md`. The paymaster is not triaged until the next CI run. |
+| Slither | Fixed two script bugs (trailing-space remap, scoped npm packages), added a findings summary, `docs/SLITHER-TRIAGE.md` (all 3 High / 10 Medium triaged, none exploitable) and a blocking gate: `scripts/slither-gate.py` fails CI on any High/Medium finding not listed in `slither-accepted.json`. |
 | Runbook | `docs/RUNBOOK-PHASE-B-OPS.md`: KMS switch, Postgres PITR and restore drill, error tracking, alert rules. Procedures only; not executed. |
 
 Test totals at this point: 97 contract tests, 486 backend tests (1 suite skipped as before).
