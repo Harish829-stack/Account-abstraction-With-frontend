@@ -1,0 +1,380 @@
+/* ==========================================================================
+   Admin Control tab (Protocol Ops / Operations / Chain Config) · glass skin
+   Replaces the green/gray admin palette with the shared glass tokens so all
+   three sub-tabs match the rest of the app. Class names are unchanged.
+   ========================================================================== */
+
+.wc-shell .admin-shell {
+  margin: 0;
+  gap: var(--gutter);
+  color: var(--text);
+}
+
+/* Cards: same surface, sheen, radius and lift as .wc-card. */
+.wc-shell .admin-card {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-card);
+  box-shadow: var(--elev-2);
+  transition: transform var(--t-base) ease-out, box-shadow 200ms ease-out;
+}
+
+.wc-shell .admin-card::before,
+.wc-shell .admin-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--sheen);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.wc-shell .admin-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--elev-3);
+}
+
+.wc-shell .admin-config-card,
+.wc-shell .admin-payload-card,
+.wc-shell .admin-steps-card {
+  padding: 24px;
+}
+
+.wc-shell .admin-dashboard-grid {
+  gap: var(--gutter);
+}
+
+/* Hero */
+.wc-shell .admin-hero-icon {
+  color: var(--text-on-brand);
+  background: var(--brand-gradient-diag);
+  border: 0;
+  border-radius: 20px;
+  box-shadow: var(--glow), var(--edge-light), var(--edge-shade);
+}
+
+.wc-shell .admin-title-row h2 {
+  color: var(--text);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.wc-shell .admin-title-row p,
+.wc-shell .admin-address-block > span {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.wc-shell .admin-orbit {
+  border-color: var(--brand-edge);
+}
+
+.wc-shell .admin-shield-base {
+  background: radial-gradient(circle, color-mix(in srgb, var(--brand) 26%, transparent), transparent 68%);
+}
+
+.wc-shell .admin-shield-plate {
+  color: var(--brand-deep);
+  background: linear-gradient(145deg, var(--glass-solid), var(--brand-tint));
+  border-color: var(--brand-edge);
+  box-shadow: 0 26px 42px color-mix(in srgb, var(--brand-deep) 24%, transparent);
+}
+
+.wc-shell .admin-shield-plate svg:last-child {
+  color: var(--text-on-brand);
+  background: var(--brand-gradient-diag);
+  box-shadow: var(--glow-sm);
+}
+
+/* Section titles get the glossy icon tile. */
+.wc-shell .admin-section-title span {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: var(--text-on-brand);
+  background: var(--brand-gradient-diag);
+  box-shadow: var(--glow-sm), var(--edge-light), var(--edge-shade);
+}
+
+.wc-shell .admin-section-title h3 {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* Two-column forms */
+.wc-shell .admin-form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+
+.wc-shell .admin-steps-card .admin-detail-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  align-items: end;
+}
+
+.wc-shell .admin-steps-card .admin-detail-list > .admin-section-title,
+.wc-shell .admin-steps-card .admin-detail-list > .admin-btn,
+.wc-shell .admin-steps-card .admin-detail-list > .admin-code-block {
+  grid-column: 1 / -1;
+}
+
+.wc-shell .admin-field > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wc-shell .admin-field input,
+.wc-shell .admin-field select {
+  height: 46px;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--r-control);
+  box-shadow: var(--inset-input);
+  font-weight: 500;
+}
+
+.wc-shell .admin-field input::placeholder {
+  color: var(--text-faint);
+}
+
+.wc-shell .admin-field input:focus,
+.wc-shell .admin-field select:focus {
+  border-color: var(--brand-edge);
+  background: var(--glass-solid);
+  box-shadow: var(--inset-input), 0 0 0 3px var(--brand-ring);
+}
+
+.wc-shell .admin-field input:disabled {
+  opacity: 0.6;
+}
+
+.wc-shell .admin-select-field > svg {
+  color: var(--text-muted);
+  bottom: 14px;
+}
+
+.wc-shell .admin-token-field b {
+  bottom: 9px;
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  border-color: var(--brand-edge);
+  border-radius: var(--r-pill);
+  font-family: var(--font-code);
+  font-weight: 700;
+}
+
+/* Copy buttons and address chip */
+.wc-shell .admin-address-block button,
+.wc-shell .admin-input-action button,
+.wc-shell .admin-code-block button {
+  color: var(--brand-ink);
+  background: var(--glass-strong);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--elev-1);
+}
+
+.wc-shell .admin-address-block button:hover,
+.wc-shell .admin-input-action button:hover,
+.wc-shell .admin-code-block button:hover {
+  background: var(--glass-solid);
+  border-color: var(--brand-edge);
+}
+
+.wc-shell .admin-address-block code {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* Inline status banner inside cards */
+.wc-shell .admin-status-banner {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand-edge);
+  border-radius: var(--r-tile);
+  box-shadow: var(--elev-1);
+  font-weight: 600;
+}
+
+/* Rows / code blocks */
+.wc-shell .admin-detail-row,
+.wc-shell .admin-code-block code {
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--r-tile);
+  box-shadow: var(--elev-1);
+}
+
+.wc-shell .admin-detail-row span,
+.wc-shell .admin-code-block span {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.wc-shell .admin-detail-row strong {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  border-color: var(--brand-edge);
+  border-radius: var(--r-pill);
+}
+
+.wc-shell .admin-code-block code {
+  color: var(--text);
+}
+
+.wc-shell .admin-hash-block code {
+  color: var(--brand-ink);
+  background: color-mix(in srgb, var(--brand) 6%, var(--glass-solid));
+  border-color: var(--brand-edge);
+}
+
+/* Steps */
+.wc-shell .admin-step {
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--r-tile);
+  box-shadow: var(--elev-1);
+}
+
+.wc-shell .admin-step:hover {
+  box-shadow: var(--elev-2);
+}
+
+.wc-shell .admin-step.is-success {
+  background: var(--success-tint);
+  border-color: var(--success-edge);
+}
+
+.wc-shell .admin-step-icon,
+.wc-shell .admin-step.is-pending .admin-step-icon {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand-edge);
+}
+
+.wc-shell .admin-step.is-success .admin-step-icon {
+  color: var(--success-ink);
+  background: var(--glass-solid);
+  border-color: var(--success-edge);
+}
+
+.wc-shell .admin-step h4 { color: var(--text); font-weight: 700; }
+.wc-shell .admin-step p { color: var(--text-muted); font-weight: 500; }
+
+.wc-shell .admin-step-connector { border-top-color: var(--brand-edge); }
+.wc-shell .admin-step-connector::after { border-color: var(--brand); }
+
+/* Buttons: same primary / secondary as the rest of the app */
+.wc-shell .admin-btn,
+.wc-shell .admin-approved-pill {
+  min-height: 46px;
+  border-radius: var(--r-control);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 14px;
+  transition: transform 120ms ease, box-shadow var(--t-fast) ease;
+}
+
+.wc-shell .admin-btn-primary {
+  color: var(--text-on-brand);
+  background: var(--brand-gradient);
+  border: 0;
+  font-size: 15px;
+  box-shadow: var(--glow), var(--edge-light);
+  text-shadow: var(--text-shadow-on-brand);
+}
+
+.wc-shell .admin-btn-secondary {
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--elev-1);
+}
+
+.wc-shell .admin-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.wc-shell .admin-btn-primary:hover:not(:disabled) {
+  box-shadow: var(--glow), var(--edge-light);
+}
+
+.wc-shell .admin-btn-secondary:hover:not(:disabled) {
+  color: var(--brand-ink);
+  box-shadow: var(--elev-2);
+}
+
+.wc-shell .admin-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+.wc-shell .admin-approved-pill {
+  color: var(--success-ink);
+  background: var(--success-tint);
+  border: 1px solid var(--success-edge);
+}
+
+.wc-shell .admin-requirement,
+.wc-shell .admin-requirement svg {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Empty state and owners list */
+.wc-shell .admin-empty-state svg { color: var(--brand-ink); }
+.wc-shell .admin-empty-state h2 { color: var(--text); }
+.wc-shell .admin-empty-state p { color: var(--text-muted); }
+.wc-shell .admin-empty-state code { background: var(--brand-tint); }
+
+.wc-shell .ui-owner-title { color: var(--brand-ink); }
+
+.wc-shell .ui-owner-item {
+  background: var(--glass-inner);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--elev-1);
+}
+
+.wc-shell .ui-owner-index {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+}
+
+.wc-shell .ui-owner-code {
+  color: var(--text);
+  font-family: var(--font-code);
+}
+
+.wc-shell .ui-owner-you {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand-edge);
+  font-size: 10px;
+}
+
+@media (max-width: 1023px) {
+  .wc-shell .admin-form-grid,
+  .wc-shell .admin-steps-card .admin-detail-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-shell .admin-card,
+  .wc-shell .admin-btn { transition: none; }
+  .wc-shell .admin-card:hover { transform: none; }
+}
+
+/* Cards that hold a field list start at the top (the steps card keeps its spread). */
+.wc-shell .admin-steps-card:has(> .admin-detail-list) {
+  justify-content: flex-start;
+}

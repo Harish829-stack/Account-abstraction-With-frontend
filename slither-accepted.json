@@ -1,0 +1,20 @@
+[
+  {"report": "Erc20Paymaster", "check": "arbitrary-send-erc20", "impact": "High", "max": 1,
+   "reason": "validatePaymasterUserOp is onlyEntryPoint and pulls tokens from userOp.sender, whose signature the EntryPoint verified before calling the paymaster; the account must also have approved the paymaster. Pre-charge bounds are covered by the paymaster suite."},
+  {"report": "Erc20Paymaster", "check": "unused-return", "impact": "Medium", "max": 4,
+   "reason": "latestRoundData() returns five values; the ones that matter (answer > 0, answeredInRound >= roundId, updatedAt freshness) are used. Only startedAt is ignored."},
+  {"report": "Multisig", "check": "controlled-delegatecall", "impact": "High", "max": 1,
+   "reason": "DelegateCall only to addresses in the owner-managed delegateCallAllowlist, after threshold signatures. Tested."},
+  {"report": "MultisigFactory", "check": "controlled-delegatecall", "impact": "High", "max": 1,
+   "reason": "Same finding as Multisig (the factory imports it)."},
+  {"report": "Multisig", "check": "incorrect-equality", "impact": "Medium", "max": 1,
+   "reason": "p.proposedAt == 0 is the 'no pending change' sentinel."},
+  {"report": "MultisigFactory", "check": "incorrect-equality", "impact": "Medium", "max": 1, "reason": "Same as Multisig."},
+  {"report": "Multisig", "check": "uninitialized-local", "impact": "Medium", "max": 1,
+   "reason": "currentOwner defaults to zero and is assigned or reverted in every branch; zero is rejected by the ordering check."},
+  {"report": "MultisigFactory", "check": "uninitialized-local", "impact": "Medium", "max": 1, "reason": "Same as Multisig."},
+  {"report": "RecipientAllowlistPolicy", "check": "uninitialized-local", "impact": "Medium", "max": 1,
+   "reason": "prev starts at zero so the first recipient must be above it; the loop enforces strictly ascending recipients."},
+  {"report": "SocialRecoveryValidator", "check": "unused-return", "impact": "Medium", "max": 1,
+   "reason": "tryRecover's third value (error hash) is unused; recovered and err are both checked."}
+]

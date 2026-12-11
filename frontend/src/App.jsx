@@ -1,64 +1,135 @@
+import { lazy, Suspense, useState } from 'react';
 import { useAppContext } from './context/AppContext';
 import Navbar from './components/Navbar';
+import Sidebar from './components/Sidebar';
+import UsernameModal from './components/UsernameModal';
 import HomeView from './views/HomeView';
-import ProfileView from './views/ProfileView';
-import AccountSetupView from './views/AccountSetupView';
-import SendOpView from './views/SendOpView';
-import PaymasterView from './views/PaymasterView';
-import HistoryView from './views/HistoryView';
-import BatchSendView from './views/BatchSendView';
 import { AlertTriangle } from 'lucide-react';
+import { getDefaultChainId, getDefaultChainName, getSupportedChainIds } from './config/chains';
+
+const ModulesView = lazy(() => import('./views/ModulesView'));
+const SendOpView = lazy(() => import('./views/SendOpView'));
+const PaymasterView = lazy(() => import('./views/PaymasterView'));
+const HistoryView = lazy(() => import('./views/HistoryView'));
+const BatchSendView = lazy(() => import('./views/BatchSendView'));
+const AdminView = lazy(() => import('./views/AdminView'));
+const UnifiedAgentView = lazy(() => import('./views/UnifiedAgentView'));
+const MintUSDCView = lazy(() => import('./views/MintUSDCView'));
 
 function App() {
-  const { currentView, eoaAddress, chainId, expectedChainId, switchNetwork } = useAppContext();
+  const { currentView, eoaAddress, chainId, switchNetwork, isTxLoading, txLoadingMessage, username, profileLoaded } = useAppContext();
+  const [usernameDeferred, setUsernameDeferred] = useState(false);
   const isConnected = !!eoaAddress;
-  const isNetworkMismatch = isConnected && chainId && Number(chainId) !== Number(expectedChainId);
+  
+  const SUPPORTED_CHAINS = getSupportedChainIds();
+  const defaultChainId = getDefaultChainId();
+  const isNetworkMismatch = isConnected && chainId && !SUPPORTED_CHAINS.includes(Number(chainId));
+
+  const renderCurrentView = () => {
+    if (!isConnected) return <HomeView />;
+    if (isNetworkMismatch) {
+      return (
+        <section className="wallet-card network-blocked-state" role="alert">
+          <AlertTriangle size={28} aria-hidden="true" />
+          <h2>Switch networks to continue</h2>
+          <p>This platform is available on {getDefaultChainName()} only. Transactions and account data are paused on other networks.</p>
+          <button className="btn btn-primary" type="button" onClick={() => switchNetwork(defaultChainId)}>
+            Switch to {getDefaultChainName()}
+          </button>
+        </section>
+      );
+    }
+
+    switch (currentView) {
+      case "modules":
+        return <ModulesView />;
+      case "send":
+        return <SendOpView />;
+      case "batch-send":
+        return <BatchSendView />;
+      case "paymaster":
+        return <PaymasterView />;
+      case "history":
+        return <HistoryView />;
+      case "admin":
+        return <AdminView />;
+      case "chatbot":
+        return <UnifiedAgentView />;
+      case "mint-usdc":
+        return <MintUSDCView />;
+      case "home":
+      default:
+        return <HomeView />;
+    }
+  };
+
+  const renderGlobalLoader = () => {
+    if (!isTxLoading) return null;
+    return (
+      <div className="wc-overlay" style={{
+        position: 'fixed', inset: 0, zIndex: 9999,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
+      }}>
+        <div className="wc-dialog flex flex-col items-center justify-center text-center max-w-sm w-full py-8 px-6 animate-fade-in">
+          <div className="global-loader-spinner"></div>
+          <h3 style={{ marginTop: '1.5rem', color: 'var(--text)', fontWeight: 800, fontSize: '1.25rem' }}>
+            {txLoadingMessage || 'Processing Transaction...'}
+          </h3>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '0.5rem', fontWeight: 500 }}>
+            Please wait. Do not close this window.
+          </p>
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <div className="container min-h-screen py-6 animate-fade-in relative">
+    <div className={isConnected ? "wc-shell animate-fade-in" : "min-h-screen animate-fade-in relative"}>
+      {isConnected && (
+        <div className="wc-orbs" aria-hidden="true">
+          <span className="wc-orb wc-orb--peach" />
+          <span className="wc-orb wc-orb--amber" />
+          <span className="wc-orb wc-orb--coral" />
+        </div>
+      )}
       {isNetworkMismatch && (
-        <div 
-          className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-2xl p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 shadow-2xl backdrop-blur-xl"
-          style={{
-            background: "rgba(239, 68, 68, 0.08)",
-            borderColor: "rgba(239, 68, 68, 0.3)",
-            boxShadow: "0 8px 32px 0 rgba(239, 68, 68, 0.15), inset 0 1px 1px rgba(255,255,255,0.05)",
-          }}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-red-500/20 text-red-400">
-              <AlertTriangle size={20} className="animate-pulse" />
+        <div className="network-alert">
+          <div className="network-alert__content">
+            <div className="network-alert__icon">
+              <AlertTriangle size={20} />
             </div>
-            <div>
-              <h4 className="text-sm font-bold text-red-200 m-0">Network Mismatch</h4>
-              <p className="text-xs text-red-300/80 m-0 mt-0.5">
-                Connected to Chain ID <b>{chainId}</b>, but this app requires Sepolia (Chain ID <b>{expectedChainId}</b>).
+            <div className="network-alert__text">
+              <h4>Network Mismatch</h4>
+              <p>
+                Connected to Chain ID <b>{chainId}</b>, but this app requires a supported active chain.
               </p>
             </div>
           </div>
           <button 
-            className="btn py-1.5 px-4 text-xs font-semibold rounded-xl bg-red-500 hover:bg-red-600 text-white transition-all duration-300 shadow-[0_0_15px_rgba(239, 68, 68, 0.4)] hover:shadow-[0_0_25px_rgba(239, 68, 68, 0.6)] whitespace-nowrap"
-            onClick={switchNetwork}
+            className="network-alert__action"
+            onClick={() => switchNetwork(defaultChainId)}
           >
-            Switch to Sepolia
+            Switch to {getDefaultChainName()}
           </button>
         </div>
       )}
 
-      {isConnected && <Navbar />}
-      <main className="animate-fade-in">
-        {currentView === "home" && <HomeView />}
-        {currentView === "profile" && <ProfileView />}
-        {currentView === "setup" && <AccountSetupView />}
-        {currentView === "send" && <SendOpView />}
-        {currentView === "batch-send" && <BatchSendView />}
-        {currentView === "paymaster" && <PaymasterView />}
-        {currentView === "history" && <HistoryView />}
-      </main>
+      {/* Navigation now lives in the sidebar; Disconnect moved to its footer. */}
+      {isConnected && <Sidebar />}
+      <div className={isConnected ? "wc-content" : undefined}>
+        {isConnected && <Navbar />}
+        <main className={isConnected ? "wc-main animate-fade-in" : "animate-fade-in"}>
+          <Suspense fallback={<div className="wallet-card route-loading" role="status">Loading view…</div>}>
+            {renderCurrentView()}
+          </Suspense>
+        </main>
+      </div>
+      {isConnected && !isNetworkMismatch && profileLoaded && !username && !usernameDeferred && (
+        <UsernameModal onSkip={() => setUsernameDeferred(true)} />
+      )}
+      {renderGlobalLoader()}
     </div>
   );
 }
 
 export default App;
-
-
