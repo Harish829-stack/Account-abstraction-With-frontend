@@ -1,0 +1,148 @@
+/* ==========================================================================
+   Wallet Copilot · Peach Sunrise design tokens
+   --------------------------------------------------------------------------
+   Single source of truth for colour, glass, elevation, radius and motion in
+   the connected app (`.wc-shell`) and the public landing page (`.wc-landing`).
+   Scoping to those roots keeps any other legacy page on its own theme.
+   Portalled UI (modals, toasts, confirm dialogs) inherits them from <html>.
+   No other stylesheet in the glass layer may hard-code a colour.
+   ========================================================================== */
+
+html:has(.wc-shell, .wc-landing) {
+  /* Density: 70% lighter than the first pass (chosen 2026-12-07; previously 65%), filled brand pills kept. */
+  /* Surfaces and brand ----------------------------------------------------- */
+  --bg: #FFFCF9;
+  --bg-tint: #FFF8F6;
+  --orb-coral: #FF7A59;
+  --orb-peach: #FF9A6B;
+  --orb-amber: #FFB347;
+  --orb-coral-opacity: 0.06;
+  --orb-peach-opacity: 0.08;
+  --orb-amber-opacity: 0.07;
+  --wave-opacity: 0.45;
+
+  --brand-deep: #F2552C;
+  --brand: #FF7A59;
+  --brand-soft: #FF9A6B;
+  --brand-amber: #FFB347;
+
+  /* White text sits on filled brand UI (pills, buttons, icon tiles).
+     #F2552C → #FF7A59 → #FF9A6B measures 3.4 / 2.6 / 2.1 : 1 against white,
+     which fails WCAG AA, so the fill stops are darkened until every stop
+     clears 3 : 1 (3.7 / 3.3 / 3.0 : 1 at the 70% density). Text is never lightened. */
+  --brand-fill-deep: #E35530;
+  --brand-fill: #EA6440;
+  --brand-fill-soft: #E9714A;
+
+  /* Readable brand ink for small text, links and eyebrows on cream/glass. */
+  --brand-ink: #C2410C;
+
+  --brand-gradient: linear-gradient(90deg, var(--brand-fill-deep) 0%, var(--brand-fill) 55%, var(--brand-fill-soft) 100%);
+  --brand-gradient-diag: linear-gradient(135deg, var(--brand-fill-deep) 0%, var(--brand-fill) 55%, var(--brand-fill-soft) 100%);
+  --brand-gradient-wide: linear-gradient(90deg, var(--brand-deep) 0%, var(--brand) 50%, var(--brand-amber) 100%);
+  --brand-gradient-wide-v: linear-gradient(180deg, var(--brand-deep) 0%, var(--brand) 50%, var(--brand-amber) 100%);
+  /* Gradient headline text: no amber (fails on cream); stops darkened to pass 3 : 1 at 24px+ bold. */
+  --brand-gradient-text: linear-gradient(90deg, var(--brand-fill-deep), var(--brand-fill));
+
+  /* Text -------------------------------------------------------------------- */
+  --text: #2B1A14;
+  --text-muted: #7A625A;
+  --text-faint: #94807A; /* hints and decoration only */
+  --text-on-brand: #FFFFFF;
+
+  /* Glass ------------------------------------------------------------------- */
+  --glass: rgba(255, 255, 255, 0.79);
+  --glass-strong: rgba(255, 255, 255, 0.89);
+  --glass-solid: rgba(255, 255, 255, 0.92);
+  --glass-inner: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-border-strong: rgba(255, 255, 255, 0.95);
+  --hairline: rgba(43, 26, 20, 0.08);
+  --hairline-strong: rgba(43, 26, 20, 0.14);
+  --glass-blur: blur(20px) saturate(160%);
+  --glass-blur-strong: blur(28px) saturate(170%);
+  --sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 45%);
+  --scrim: rgba(43, 26, 20, 0.28);
+
+  /* Semantic ---------------------------------------------------------------- */
+  --success: #10B981;
+  --warning: #F59F00;
+  --danger: #E11D48;
+  --info: #3B82F6;
+  /* Darker inks of the same hues for text on tinted glass (AA at 11-13px). */
+  --success-ink: #047857;
+  --warning-ink: #B45309;
+  --danger-ink: #BE123C;
+  --info-ink: #1D4ED8;
+  --success-tint: color-mix(in srgb, var(--success) 13%, white);
+  --success-edge: color-mix(in srgb, var(--success) 28%, white);
+  --warning-tint: color-mix(in srgb, var(--warning) 14%, white);
+  --warning-edge: color-mix(in srgb, var(--warning) 32%, white);
+  --danger-tint: color-mix(in srgb, var(--danger) 10%, white);
+  --danger-edge: color-mix(in srgb, var(--danger) 26%, white);
+  --info-tint: color-mix(in srgb, var(--info) 11%, white);
+  --info-edge: color-mix(in srgb, var(--info) 26%, white);
+  --brand-tint: color-mix(in srgb, var(--brand) 7%, white);
+  --brand-edge: color-mix(in srgb, var(--brand) 18%, white);
+  --brand-hover: rgba(255, 122, 89, 0.08);
+  --brand-ring: rgba(255, 122, 89, 0.30);
+
+  /* Elevation (warm-tinted) --------------------------------------------------- */
+  --elev-1: 0 2px 8px rgba(255, 122, 89, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --elev-2: 0 10px 30px rgba(255, 122, 89, 0.055), 0 2px 6px rgba(43, 26, 20, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --elev-3: 0 24px 60px rgba(255, 122, 89, 0.095), 0 8px 16px rgba(43, 26, 20, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --glow: 0 8px 20px rgba(242, 85, 44, 0.15);
+  --glow-sm: 0 4px 10px rgba(242, 85, 44, 0.13);
+  --inset-input: inset 0 1px 3px rgba(43, 26, 20, 0.06);
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --edge-shade: inset 0 -2px 4px rgba(0, 0, 0, 0.08);
+  --text-shadow-on-brand: 0 1px 2px rgba(120, 30, 0, 0.25);
+
+  /* Shape and spacing (8px grid) ---------------------------------------------- */
+  --r-panel: 32px;
+  --r-card: 24px;
+  --r-tile: 16px;
+  --r-control: 14px;
+  --r-pill: 999px;
+  --sp-1: 8px;
+  --sp-2: 16px;
+  --sp-3: 24px;
+  --sp-4: 32px;
+  --gutter: 24px;
+
+  /* Typography ------------------------------------------------------------------ */
+  --font-ui: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Motion ---------------------------------------------------------------------- */
+  --t-fast: 150ms;
+  --t-base: 180ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Legacy variables the existing stylesheets read. Remapped so any surface the
+     glass layer does not restyle explicitly still lands on the light theme. */
+  --bg-dark: var(--glass-strong);
+  --bg-card: var(--glass);
+  --bg-card-hover: var(--glass-strong);
+  --border-color: var(--hairline);
+  --border-color-glow: var(--brand-edge);
+  --primary-accent: var(--brand-fill);
+  --primary-accent-glow: var(--brand-hover);
+  --text-main: var(--text);
+  --text-dim: var(--text-faint);
+  --primary: var(--brand-fill);
+  --primary-hover: var(--brand-fill-deep);
+  --primary-glow: var(--brand-hover);
+  --bg-base: var(--bg);
+  --bg-surface: var(--glass);
+  --bg-surface-elevated: var(--glass-strong);
+  --bg-surface-green: var(--brand-tint);
+  --border-light: var(--hairline);
+  --border-focus: var(--brand);
+  --glass-bg: var(--glass);
+  --font-body: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: var(--font-code);
+  --mono-font: var(--font-code);
+  --sans-font: var(--font-ui);
+}

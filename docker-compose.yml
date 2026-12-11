@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aa_wallet
+      POSTGRES_PASSWORD: aa_wallet
+      POSTGRES_DB: aa_wallet
+    # Bound to localhost only: the default credentials must never be reachable from the network.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - aa_wallet_postgres:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aa_wallet -d aa_wallet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    # Persistence: wallet sessions, leases and the event stream survive a Redis restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - aa_wallet_redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      - HOST=0.0.0.0
+      - DATABASE_URL=postgresql://aa_wallet:aa_wallet@postgres:5432/aa_wallet?schema=public&connection_limit=10
+      - REDIS_URL=redis://redis:6379
+    env_file:
+      - ./apps/backend/.env
+
+  # The single agent service: chat assistant + financial assistant (formerly also financial-agent on :3003).
+  chatbot-server:
+    build:
+      context: .
+      dockerfile: chatbot-server/Dockerfile
+    ports:
+      - "3002:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    restart: unless-stopped
+    stop_grace_period: 100s
+    environment:
+      - HOST=0.0.0.0
+      - REDIS_URL=redis://redis:6379
+      - AGENT_STORE_API_URL=http://backend:3001
+      - DATABASE_URL=postgresql://aa_wallet:aa_wallet@postgres:5432/aa_wallet?schema=public&connection_limit=5
+    env_file:
+      - ./chatbot-server/.env
+
+volumes:
+  aa_wallet_postgres:
+  aa_wallet_redis:

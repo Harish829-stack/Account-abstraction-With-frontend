@@ -1,0 +1,434 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Chain {
+  id                 Int             @id @default(autoincrement())
+  chainId            Int             @unique
+  name               String
+  rpcUrl             String
+  bundlerUrl         String
+  explorerUrl        String
+  explorerApiUrl     String?
+  explorerApiChainId Int?
+  nativeSymbol       String
+  nativeName         String
+  nativeDecimals     Int             @default(18)
+  isTestnet          Boolean
+  isActive           Boolean         @default(true)
+  viewOnly           Boolean         @default(false)
+  minPriorityFeeWei  String
+  minFeeWei          String
+  lastIndexedBlock   Int?
+  lastSyncError      String?
+  lastSyncAt         DateTime?
+  contracts          ChainContract[]
+  userOps            UserOperation[]
+}
+
+model ChainContract {
+  id      Int    @id @default(autoincrement())
+  chain   Chain  @relation(fields: [chainId], references: [id])
+  chainId Int
+  key     String
+  address String
+
+  @@unique([chainId, key])
+}
+
+model SharedContract {
+  id      Int    @id @default(autoincrement())
+  key     String @unique
+  address String
+}
+
+model AdminUser {
+  id      Int      @id @default(autoincrement())
+  address String   @unique
+  role    String
+  addedBy String
+  addedAt DateTime @default(now())
+}
+
+/// One profile per signed-in wallet (the owner EOA), shared by every chain's smart account.
+/// The username is display-only: never used for authentication or to resolve payment recipients.
+model UserProfile {
+  /// Lowercase owner EOA (the SIWE session subject).
+  ownerEoa    String   @id
+  /// As the user typed it (display casing).
+  username    String
+  /// Lowercase form of `username`; the unique index here makes names case-insensitively unique.
+  usernameKey String   @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model SiweSession {
+  id        String   @id @default(cuid())
+  address   String
+  nonce     String
+  issuedAt  DateTime
+  expiresAt DateTime
+}
+
+model SmartAccount {
+  id          Int             @id @default(autoincrement())
+  ownerEoa    String
+  chainId     Int
+  address     String
+  salt        String
+  deployedAt  DateTime        @default(now())
+  sessionKeys SessionKey[]
+  guardians   Guardian[]
+  userOps     UserOperation[]
+
+  // Financial agent relations
+  financialProposals TransactionProposal[]
+  financialSnapshots FinancialSnapshot[]
+
+  // ─── On-chain ledger cache (updated via trigger+verify sync) ───────────────
+  // All Wei amounts stored as strings to avoid JS number precision loss.
+  isDeployed             Boolean   @default(false)
+  hasSessionKeyModule    Boolean   @default(false)
+  ethBalanceWei          String    @default("0")
+  usdcBalanceWei         String    @default("0")
+  paymasterAllowanceWei  String    @default("0")
+  // Aave position for this specific smart account
+  aaveDepositedWei       String    @default("0")
+  aaveEarningsWei        String    @default("0")
+  ledgerUpdatedAt        DateTime?
+  /// Per-field freshness of the cached ledger: { eth: [block, writtenAtMs], usdc: [...], ... }. A read from an older
+  /// block never overwrites a newer one (a lagging RPC node, or two syncs racing).
+  ledgerBlocks           Json?
+
+  // Set once this address has been registered with the provider's address-activity webhook.
+  /// Deprecated: superseded by AccountWebhookSubscription (one row per account and webhook kind). Kept so old rows stay readable.
+  webhookSyncedAt        DateTime?
+  webhookSubscriptions   AccountWebhookSubscription[]
+
+  @@unique([chainId, address])
+  @@index([chainId, webhookSyncedAt])
+}
+
+model Guardian {
+  id             Int          @id @default(autoincrement())
+  smartAccountId Int
+  smartAccount   SmartAccount @relation(fields: [smartAccountId], references: [id])
+  address        String
+  addedAt        DateTime     @default(now())
+}
+
+model SessionKey {
+  id             Int          @id @default(autoincrement())
+  smartAccountId Int
+  smartAccount   SmartAccount @relation(fields: [smartAccountId], references: [id])
+  keyAddress     String
+  name           String?
+  /// Agents created together (one form submission) share a groupId: the owner sees them as one assistant.
+  groupId        String?
+  scope          String       @default("custom")
+  status         String       @default("pending")
+  privateKey     String?
+  target         String       @default("0x0000000000000000000000000000000000000000")
+  selector       String       @default("0x00000000")
+  allowedTargets String[]
+  maxValueWei    String
+  maxAmount      String?
+  validAfter     Int
+  validUntil     Int
+  revoked        Boolean      @default(false)
+  txHashInstall  String?
+  txHashRevoke   String?
+  revokedAt      DateTime?
+  authorizedAt   DateTime?
+  rawPermissions Json
+  /// Cumulative amount this agent has used, in the scope's smallest unit (wei for native/uniswap, 6-decimal units for
+  /// erc20). Settled from the agent's confirmed operations (see AgentSpend), so it follows the on-chain budget.
+  spentUnits     String       @default("0")
+  /// Operations this agent has had included on-chain (counts against the session's maxUses).
+  usesCount      Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  spends         AgentSpend[]
+
+  @@unique([smartAccountId, keyAddress])
+  @@index([smartAccountId, groupId])
+}
+
+/// One row per UserOperation an agent signed. It starts "pending" when the signature is issued and is settled once,
+/// by the confirmed/reverted/dropped event for that operation, so a retried event can never count twice.
+model AgentSpend {
+  id           Int        @id @default(autoincrement())
+  userOpHash   String     @unique
+  sessionKeyId Int
+  sessionKey   SessionKey @relation(fields: [sessionKeyId], references: [id], onDelete: Cascade)
+  amount       String
+  /// pending -> settled (included on-chain, counts) | void (dropped, never counted)
+  status       String     @default("pending")
+  createdAt    DateTime   @default(now())
+  settledAt    DateTime?
+
+  @@index([sessionKeyId, status])
+}
+
+model UserOperation {
+  id             Int          @id @default(autoincrement())
+  hash           String       @unique
+  smartAccountId Int
+  smartAccount   SmartAccount @relation(fields: [smartAccountId], references: [id])
+  chain          Chain        @relation(fields: [chainId], references: [chainId])
+  chainId        Int
+  label          String?
+  status         String       @default("pending")
+  txHash         String?
+  confirmedBlock Int?
+  confirmedAt    DateTime?
+  droppedAt      DateTime?
+  calldata        String      @default("0x")
+  receipt         Json?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  // ─── Receipt tracker state (pending -> confirmed | reverted | dropped) ────
+  trackAttempts   Int          @default(0)
+  nextCheckAt     DateTime?
+  lastTrackError  String?
+  droppedReason   String?
+  /// Who submitted it: "client" (reported by an app) or "proxy" (sent through the backend bundler proxy).
+  submittedVia    String?
+
+  @@index([status, nextCheckAt])
+}
+
+model MultisigProposal {
+  id             Int      @id @default(autoincrement())
+  chainId        Int
+  targetContract String
+  calldata       String
+  signatures     Json
+  status         String
+  createdAt      DateTime @default(now())
+}
+
+// ─── NEW: Financial Agent Models ──────────────────────────────────────────────
+
+/// Transaction proposal lifecycle:
+/// AWAITING_CONFIRMATION → CONFIRMED | CANCELLED | EXPIRED
+/// CONFIRMED → REVALIDATING → SIMULATING → EXECUTING → SUBMITTED → CONFIRMED_ONCHAIN | FAILED
+model TransactionProposal {
+  id                  String   @id @default(cuid())
+
+  userId              String
+  smartAccountAddress String
+  agentAddress        String
+  chainId             Int
+
+  action              String
+  calls               Json
+  displayedSummary    Json
+  financialContext    Json
+
+  status              String   @default("AWAITING_CONFIRMATION")
+  expiresAt           DateTime
+  createdAt           DateTime @default(now())
+  confirmedAt         DateTime?
+  executedAt          DateTime?
+
+  userOpHash          String?
+  transactionHash     String?
+
+  smartAccount        SmartAccount        @relation(fields: [smartAccountAddress, chainId], references: [address, chainId])
+  auditLogs           FinancialAuditLog[]
+
+  @@index([userId, status])
+  @@index([smartAccountAddress, chainId])
+}
+
+/// Portfolio snapshots (optional, stored on demand)
+model FinancialSnapshot {
+  id                  String   @id @default(cuid())
+  userId              String
+  smartAccountAddress String
+  chainId             Int
+  portfolioJson       Json
+  createdAt           DateTime @default(now())
+
+  smartAccount        SmartAccount @relation(fields: [smartAccountAddress, chainId], references: [address, chainId])
+
+  @@index([userId, chainId])
+}
+
+/// Immutable financial audit log
+model FinancialAuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  proposalId String?
+  eventType  String
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now())
+
+  proposal   TransactionProposal? @relation(fields: [proposalId], references: [id])
+
+  @@index([userId, eventType])
+  @@index([proposalId])
+}
+
+// ─── Market Data Cache ────────────────────────────────────────────────────────
+// One row per chain. Upserted by the sync endpoint when actionTag is
+// MARKET_PRICES or FULL_SYNC. All prices are string to preserve precision.
+model ChainMarketData {
+  id             Int       @id @default(autoincrement())
+  chainId        Int       @unique
+  ethPriceUsd    String    @default("0")   // Chainlink ETH/USD latest answer
+  usdcPriceUsd   String    @default("1")   // Chainlink USDC/USD or $1 fallback
+  aaveApyBps     Int       @default(0)     // basis points: 482 = 4.82% APY
+  aaveLiquidity  String    @default("0")   // USDC balance of pool (human-readable, 6 dec)
+  priceUpdatedAt DateTime?
+  aaveUpdatedAt  DateTime?
+
+  @@index([chainId])
+}
+
+// Raw inbound provider webhooks. Stored first, answered fast, processed by a worker with retries.
+// A webhook is only a hint to look at a block range; the indexer's own polling stays the source of truth.
+model WebhookEvent {
+  id            Int       @id @default(autoincrement())
+  provider      String
+  externalId    String
+  webhookId     String?
+  chainId       Int?
+  status        String    @default("pending") // pending | processing | done | failed
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  lockedUntil   DateTime?
+  lastError     String?
+  hintFromBlock Int?
+  hintToBlock   Int?
+  hintAddresses Json?
+  payload       Json
+  receivedAt    DateTime  @default(now())
+  processedAt   DateTime?
+
+  @@unique([provider, externalId])
+  @@index([status, nextAttemptAt])
+  @@index([receivedAt])
+}
+
+/// One row per provider webhook this backend created (or is creating). Three kinds exist per chain:
+///   ADDRESS_ACTIVITY  transfers (ETH, ERC-20/721/1155) to or from a smart account
+///   ENTRYPOINT_LOGS   every EntryPoint log whose sender topic is a smart account (UserOperationEvent, revert reasons, AccountDeployed)
+///   ACCOUNT_LOGS      every log emitted by a smart account itself (module install/uninstall, session changes, ...)
+/// `status` is "creating" from the moment the row is reserved until the provider returned the webhook id and signing key.
+/// The signing key is stored encrypted (AES-256-GCM) because it authenticates deliveries.
+model ProviderWebhook {
+  id                Int       @id @default(autoincrement())
+  provider          String    @default("alchemy")
+  chainId           Int
+  kind              String
+  shard             Int       @default(0)
+  /// Deterministic name at the provider; also how an orphan left by a crash is found again.
+  name              String    @unique
+  providerWebhookId String?   @unique
+  url               String
+  /// GraphQL variable that holds this webhook's addresses or topics (ENTRYPOINT_LOGS and ACCOUNT_LOGS only).
+  variableName      String?
+  encSigningKey     String?
+  addressCount      Int       @default(0)
+  status            String    @default("creating") // creating | active
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  subscriptions     AccountWebhookSubscription[]
+
+  @@index([chainId, kind, status])
+}
+
+/// Which webhook delivers which smart account for which kind. A missing row means "not subscribed yet", so every new
+/// account (and every account whose webhook was replaced) is picked up by the next reconcile pass without extra bookkeeping.
+model AccountWebhookSubscription {
+  id             Int             @id @default(autoincrement())
+  smartAccountId Int
+  chainId        Int
+  kind           String
+  webhookRowId   Int
+  createdAt      DateTime        @default(now())
+  smartAccount   SmartAccount    @relation(fields: [smartAccountId], references: [id], onDelete: Cascade)
+  webhook        ProviderWebhook @relation(fields: [webhookRowId], references: [id], onDelete: Cascade)
+
+  @@unique([smartAccountId, kind])
+  @@index([webhookRowId])
+  @@index([chainId, kind])
+}
+
+/// Cross-instance mutex for webhook management (creating a provider webhook is not idempotent).
+model WebhookLock {
+  key       String   @id
+  holder    String
+  expiresAt DateTime
+}
+
+/// Liveness beat of this backend's webhook receiver. A long gap at startup means deliveries may have been lost.
+model ServiceHeartbeat {
+  name   String   @id
+  beatAt DateTime
+}
+
+/// One row per sponsorship the ERC-7677 paymaster proxy approved (pm_getPaymasterData). It is both the audit log and
+/// the ledger daily budgets are checked against. Re-signing the same (chain, sender, nonce) replaces the reservation.
+model PaymasterSponsorship {
+  id          Int      @id @default(autoincrement())
+  chainId     Int
+  sender      String
+  nonce       String
+  userOpHash  String?
+  mode        String
+  paymaster   String
+  maxCostWei  Decimal  @db.Decimal(78, 0)
+  requestedBy String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([chainId, sender, nonce])
+  @@index([chainId, sender, createdAt])
+  @@index([chainId, createdAt])
+}
+
+/// Off-chain emergency stops for agent signing. key = "platform" or "account:<chainId>:<address>".
+/// Checked by the signing service before every agent signature (on-chain revoke still needs the owner).
+model AgentKillSwitch {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique
+  paused    Boolean  @default(false)
+  reason    String?
+  /// "admin", "owner" or "auto" (anomaly detection)
+  source    String
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Append-only log of agent decisions: what was asked, what the policy decided and what was signed.
+/// Prompts are stored only as hashes.
+model AgentDecision {
+  id           Int      @id @default(autoincrement())
+  createdAt    DateTime @default(now())
+  chainId      Int
+  smartAccount String
+  agentAddress String?
+  /// "signer", "chatbot" or "financial-agent"
+  actor        String
+  event        String
+  reason       String?
+  userOpHash   String?
+  callDataHash String?
+  model        String?
+  promptHash   String?
+  details      Json?
+
+  @@index([chainId, smartAccount, createdAt])
+  @@index([chainId, smartAccount, event, createdAt])
+  @@index([event, createdAt])
+}

@@ -1,8 +1,14 @@
-# Node modules
-/node_modules
+# Dependencies and package-manager state
+**/node_modules/
+.pnpm-store/
+
+# OS metadata
+.DS_Store
+**/.DS_Store
 
 # Compilation output
 /dist
+**/dist/
 
 # pnpm deploy output
 /bundle
@@ -26,3 +32,10 @@ skandha/
 .env
 artifacts
 cache
+
+AGENTS.md
+frontend/AGENTS.md
+Refactor_plan.md
+landing-page.html
+preview.html
+slither-out/
