@@ -95,6 +95,23 @@ export function validateEnv(env: Env = process.env): EnvProblem[] {
     if (raw !== undefined && raw !== "" && !(Number.isInteger(Number(raw)) && Number(raw) >= 0)) add(name, "must be a non-negative integer");
   }
 
+  const role = env.PROCESS_ROLE?.trim();
+  if (role && !["all", "api", "worker"].includes(role.toLowerCase())) add("PROCESS_ROLE", "must be all, api or worker");
+  // Not a wallet-session secret, but anyone holding it can read internal metrics: same strength bar as the other tokens.
+  const metricsToken = env.METRICS_TOKEN;
+  if (metricsToken !== undefined && metricsToken !== "" && metricsToken.trim().length < 32) add("METRICS_TOKEN", "must be at least 32 characters when set");
+
+  const dsn = env.SENTRY_DSN?.trim();
+  if (dsn) {
+    try {
+      if (new URL(dsn).protocol !== "https:") add("SENTRY_DSN", "must be an https URL");
+    } catch {
+      add("SENTRY_DSN", "must be a valid URL");
+    }
+  }
+  const traces = env.SENTRY_TRACES_SAMPLE_RATE;
+  if (traces !== undefined && traces !== "" && !(Number(traces) >= 0 && Number(traces) <= 1)) add("SENTRY_TRACES_SAMPLE_RATE", "must be a number between 0 and 1");
+
   return problems;
 }
 

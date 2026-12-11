@@ -93,6 +93,42 @@ jobs:
       - name: SmartSessions + Nexus 1.3.3 end-to-end (local chain)
         run: scripts/run-e2e.sh
 
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+      - run: npx hardhat compile
+        env: { ENABLED_CHAIN_IDS: "" }
+      - name: Custom contracts (paymaster, social recovery, WebAuthn, multisig, CREATE3) on a local chain
+        run: scripts/run-contract-tests.sh
+
+  slither:
+    # Blocking for NEW High/Medium findings: every finding seen so far was triaged (docs/SLITHER-TRIAGE.md) and is listed
+    # with its reason in slither-accepted.json. Low findings are reported in the job summary but never block.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: Install Slither
+        run: |
+          pip install slither-analyzer==0.11.6 solc-select==1.2.0
+          solc-select install 0.8.27
+          solc-select use 0.8.27
+      - name: Slither on the custom contracts
+        run: scripts/run-slither.sh
+      - name: Gate on new High/Medium findings
+        run: python3 scripts/slither-gate.py slither-out slither-accepted.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: slither-report, path: slither-out/ }
+
   frontend:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }

@@ -1,3 +1,4 @@
+import { httpRateLimited } from "../metrics/metrics";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 /**
@@ -74,6 +75,7 @@ export function createHttpRateLimit(store: RateLimitStore, env: Record<string, s
       res.setHeader("RateLimit-Reset", String(Math.ceil(result.resetMs / 1000)));
       if (result.count > max) {
         res.setHeader("Retry-After", String(Math.ceil(result.resetMs / 1000)));
+        httpRateLimited.inc();
         res.status(429).json({ statusCode: 429, message: "Too many requests", error: "Too Many Requests" });
         return;
       }

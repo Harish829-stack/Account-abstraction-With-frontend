@@ -5,6 +5,10 @@ import { AppModule } from "./app.module";
 import { assertValidEnv } from "./config/env.validation";
 import { createHttpRateLimit } from "./common/http-rate-limit";
 import { RedisService } from "./redis/redis.service";
+import { observeHttp } from "./metrics/metrics";
+import { captureError, flushErrorTracking, initErrorTracking } from "./observability/error-tracking";
+import { ErrorTrackingFilter } from "./observability/error-tracking.filter";
+import { HttpAdapterHost } from "@nestjs/core";
 
 type RequestLike = {
   ip?: string;
@@ -41,12 +45,15 @@ function parseCorsOrigins(): boolean | string[] {
 const processLogger = new Logger("Process");
 // A stray rejected promise is logged instead of silently ignored; an uncaught exception leaves the process in an
 // unknown state, so it is logged and the process exits for the platform to restart it.
+initErrorTracking();
 process.on("unhandledRejection", (reason) => {
+  captureError(reason, { source: "unhandledRejection" });
   processLogger.error(`Unhandled promise rejection: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`);
 });
 process.on("uncaughtException", (error) => {
   processLogger.error(`Uncaught exception, exiting: ${error.stack || error.message}`);
-  process.exit(1);
+  captureError(error, { source: "uncaughtException" });
+  void flushErrorTracking().finally(() => process.exit(1));
 });
 
 async function bootstrap() {
@@ -55,6 +62,7 @@ async function bootstrap() {
 
   // rawBody keeps the exact bytes of each request: webhook signatures are computed over them, not over parsed JSON.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.useGlobalFilters(new ErrorTrackingFilter(app.get(HttpAdapterHost).httpAdapter));
   app.useBodyParser("json", { limit: process.env.HTTP_JSON_BODY_LIMIT || "1mb" });
   const logger = new Logger("HTTP");
 
@@ -85,7 +93,9 @@ async function bootstrap() {
     const started = Date.now();
     res.on("finish", () => {
       // Path without the query string: query values (addresses, hashes) stay out of the logs.
-      logger.log(`${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${Date.now() - started}ms`);
+      const ms = Date.now() - started;
+      logger.log(`${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${ms}ms`);
+      observeHttp(req.method, req.route?.path, res.statusCode, ms / 1000);
     });
     next();
   });
