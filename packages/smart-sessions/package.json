@@ -1,0 +1,49 @@
+{
+  "name": "@aa/smart-sessions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Helpers for official Biconomy Nexus 1.3.3 accounts and the canonical ERC-7579 SmartSessions v1 module (agent session keys).",
+  "main": "index.js",
+  "module": "index.mjs",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.js",
+      "default": "./index.js"
+    },
+    "./canonical-deployments.json": "./canonical-deployments.json",
+    "./nexus": {
+      "require": "./nexus.js",
+      "default": "./nexus.js"
+    },
+    "./nexus-deployments.json": "./nexus-deployments.json",
+    "./project-deployments.json": "./project-deployments.json"
+  },
+  "files": [
+    "canonical-deployments.json",
+    "index.d.ts",
+    "index.js",
+    "index.mjs",
+    "nexus-deployments.json",
+    "project-deployments.json",
+    "nexus.js",
+    "scopes.js",
+    "scripts"
+  ],
+  "scripts": {
+    "test": "node --test test/unit.test.cjs",
+    "test:e2e": "node test/e2e.local.cjs && node test/e2e.policy.cjs && node test/e2e.scopes.cjs && node test/e2e.modules.cjs",
+    "deploy:canonical": "node scripts/deploy-canonical.cjs"
+  },
+  "dependencies": {
+    "ethers": "^6.13.0"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25"
+  }
+}

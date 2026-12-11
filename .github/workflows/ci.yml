@@ -1,0 +1,224 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1" # weekly live agent evals (needs the GROQ_API_KEY secret)
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: ci }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    defaults: { run: { working-directory: apps/backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+        working-directory: packages/smart-sessions
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx tsc --noEmit -p tsconfig.json
+      - run: npx eslint src test --quiet
+      - run: npx jest --testPathIgnorePatterns integration
+      - name: Migrations apply to an empty database
+        run: npx prisma migrate deploy
+        env: { DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci" }
+      - name: Postgres integration tests
+        run: npx jest test/integration
+        env: { INTEGRATION_DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci" }
+
+  agent-services:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+        working-directory: packages/smart-sessions
+      - run: npm ci
+        working-directory: chatbot-server
+      - name: "Agent service tests (chat + financial; stores also against Redis)"
+        run: npm test
+        working-directory: chatbot-server
+        env: { TEST_REDIS_URL: "redis://localhost:6379" }
+      - name: Agent evals (dry) — every jailbroken tool call must be refused by the service
+        run: npm run eval:dry
+        working-directory: chatbot-server
+      - name: Prisma client for the financial assistant's tables
+        run: npm run db:generate
+        working-directory: chatbot-server
+      - name: Smart Sessions unit tests
+        run: npm test
+        working-directory: packages/smart-sessions
+      - name: Project policy bytecode matches its source
+        working-directory: packages/smart-sessions
+        run: npm i --no-save solc@0.8.28 && node scripts/build-project-policies.cjs --check
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+      - run: npm ci
+        working-directory: packages/smart-sessions
+      - run: npm ci
+        working-directory: chatbot-server
+      - run: npx hardhat compile
+        env: { ENABLED_CHAIN_IDS: "" }
+      - name: SmartSessions + Nexus 1.3.3 end-to-end (local chain)
+        run: scripts/run-e2e.sh
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+      - run: npx hardhat compile
+        env: { ENABLED_CHAIN_IDS: "" }
+      - name: Custom contracts (paymaster, social recovery, WebAuthn, multisig, CREATE3) on a local chain
+        run: scripts/run-contract-tests.sh
+
+  slither:
+    # Blocking for NEW High/Medium findings: every finding seen so far was triaged (docs/SLITHER-TRIAGE.md) and is listed
+    # with its reason in slither-accepted.json. Low findings are reported in the job summary but never block.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: Install Slither
+        run: |
+          pip install slither-analyzer==0.11.6 solc-select==1.2.0
+          solc-select install 0.8.27
+          solc-select use 0.8.27
+      - name: Slither on the custom contracts
+        run: scripts/run-slither.sh
+      - name: Gate on new High/Medium findings
+        run: python3 scripts/slither-gate.py slither-out slither-accepted.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: slither-report, path: slither-out/ }
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      # nexus.test.js checks the frontend's Nexus constants against @aa/smart-sessions, which needs its own ethers.
+      - run: npm ci
+        working-directory: packages/smart-sessions
+      - run: npm ci
+      - run: npx eslint src --quiet
+      - run: npm test
+      - run: npx vite build
+
+  # Supply chain and secrets. Blocking: known high/critical advisories in deployed services, committed secrets, and the
+  # obfuscated payload that infected this repository twice (Nov 2026).
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: No obfuscated payloads in tracked source
+        run: scripts/check-obfuscated-payload.sh
+      - name: npm audit (production dependencies of deployed services, high and above)
+        run: |
+          status=0
+          for dir in apps/backend chatbot-server frontend packages/smart-sessions; do
+            echo "::group::$dir"
+            (cd "$dir" && npm audit --omit=dev --audit-level=high) || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+      - name: npm audit (contract tooling at the root, report only)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      # Scans the commits this PR or push adds, so a new leak fails the build. Secrets already in old history are
+      # removed from the code and tracked for rotation (docs/PRODUCTION-PHASE-A.md); they do not block CI.
+      - name: Secret scan (gitleaks, new commits)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            range="$BASE_SHA..HEAD"
+          else
+            range="-1"
+          fi
+          echo "Scanning commits: $range"
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --no-banner --verbose \
+            -c /repo/.gitleaks.toml --log-opts="$range"
+
+  # The images Railway builds must build here first.
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - { name: backend, dockerfile: apps/backend/Dockerfile }
+          - { name: chatbot, dockerfile: chatbot-server/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.service.name }} image
+        run: docker build -f ${{ matrix.service.dockerfile }} -t aa-${{ matrix.service.name }}:ci .
+      - name: Runs as a non-root user on Node 24
+        run: |
+          test "$(docker run --rm --entrypoint id aa-${{ matrix.service.name }}:ci -u)" != "0"
+          docker run --rm --entrypoint node aa-${{ matrix.service.name }}:ci -e "process.exit(process.versions.node.startsWith('24.') ? 0 : 1)"
+
+  agent-evals-live:
+    # Real model, production prompt and tools. Runs weekly, on demand, and on pull requests that touch the agent.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: chatbot-server } }
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+      EVAL_MIN_PASS_RATE: "0.85"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: npm ci
+        working-directory: packages/smart-sessions
+      - run: npm ci
+      - name: Live evals (skipped without the GROQ_API_KEY secret)
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then echo "GROQ_API_KEY secret not set: skipping live evals"; exit 0; fi
+          node evals/run.js --repeat 2 --json eval-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: agent-eval-report, path: chatbot-server/eval-report.json, if-no-files-found: ignore }
