@@ -1,0 +1,40 @@
+# Weekly dependency updates. Security updates (Dependabot alerts) arrive as soon as an advisory is published.
+# Each package keeps its own lockfile, so each directory is listed. Minor/patch bumps are grouped to keep PRs few.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /apps/backend
+      - /chatbot-server
+      - /frontend
+      - /packages/smart-sessions
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Major upgrades that need a planned migration (tracked in the production-readiness plan).
+      - dependency-name: prisma
+        update-types: [version-update:semver-major]
+      - dependency-name: "@prisma/client"
+        update-types: [version-update:semver-major]
+
+  # Contract tooling: security updates only (Solidity library bumps change compiled bytecode; review them by hand).
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: docker
+    directories:
+      - /apps/backend
+      - /chatbot-server
+    schedule: { interval: weekly, day: monday }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    groups:
+      actions:
+        patterns: ["*"]

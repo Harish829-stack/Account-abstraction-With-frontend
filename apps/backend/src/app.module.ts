@@ -21,6 +21,7 @@ import { RpcModule } from "./common/rpc/rpc.module";
 import { EventsModule } from "./events/events.module";
 import { AaProxyModule } from "./aa-proxy/aa-proxy.module";
 import { ChainReadsModule } from "./chain-reads/chain-reads.module";
+import { MetricsModule } from "./metrics/metrics.module";
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { ChainReadsModule } from "./chain-reads/chain-reads.module";
     SyncModule,
     ActionsModule,
     ChainReadsModule,
+    MetricsModule,
   ]
 })
 export class AppModule {}

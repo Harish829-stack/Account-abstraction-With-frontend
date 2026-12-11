@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:24-alpine
 
 # Prisma (financial assistant) needs OpenSSL on Alpine.
 RUN apk add --no-cache openssl

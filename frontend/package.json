@@ -7,13 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test \"src/**/*.test.js\"",
+    "start": "serve -s dist -l tcp://0.0.0.0:${PORT:-8080}"
   },
   "dependencies": {
     "@aa/action-tags": "file:../packages/action-tags",
-    "@dynamic-labs/ethereum": "^5.3.2",
-    "@dynamic-labs/ethers-v6": "^5.3.2",
-    "@dynamic-labs/sdk-react-core": "^5.3.2",
     "axios": "^1.14.0",
     "ethers": "^6.16.0",
     "framer-motion": "^12.40.0",
@@ -21,7 +20,8 @@
     "ox": "^0.14.29",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "serve": "14.2.8"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
@@ -38,5 +38,11 @@
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",
     "vite": "^8.0.1"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25"
   }
 }
