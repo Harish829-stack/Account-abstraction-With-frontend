@@ -62,6 +62,7 @@ function revertText(e, ifaces = []) {
     else if (raw.startsWith('0x4e487b71')) parts.push(`Panic(${ethers.AbiCoder.defaultAbiCoder().decode(['uint256'], `0x${raw.slice(10)}`)[0]})`);
     else for (const i of [...ifaces, COMMON_ERRORS]) { const p = i.parseError(raw); if (p) { parts.push(`${p.name}(${p.args.join(',')})`); break; } }
   }
+  if (!parts.some(Boolean)) parts.push(String(e?.message ?? e)); // non-RPC failures (e.g. a TypeError in a test) must not look like an empty revert
   return parts.filter(Boolean).join(' | ');
 }
 /** Asserts that `promise` rejects and that its decoded revert reason / custom error contains `text` (when given). */

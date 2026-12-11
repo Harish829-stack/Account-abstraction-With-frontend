@@ -14,7 +14,10 @@ const BLOCKED_SELECTORS = new Set([
 ]);
 
 function isToolAllowed(scope, toolName) {
-    return Boolean(TOOL_NAMES_BY_SCOPE[scope]?.includes(toolName));
+    // Own properties only: a scope such as "constructor" or "__proto__" must be refused, not resolved through the prototype
+    // chain (which used to make this throw instead of returning false).
+    if (typeof scope !== 'string' || !Object.hasOwn(TOOL_NAMES_BY_SCOPE, scope)) return false;
+    return TOOL_NAMES_BY_SCOPE[scope].includes(toolName);
 }
 
 function isBlockedSelector(calldata = '0x') {
