@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { IndexerService } from "./indexer.service";
 import { getDependencyGate, isInfraError } from "../common/dependency-gate";
@@ -10,7 +11,7 @@ import type { CatchUpReport } from "./indexer.types";
 @Injectable()
 export class IndexerCatchUpService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(IndexerCatchUpService.name);
-  private readonly enabled = process.env.USEROP_INDEXER_ENABLED !== "false" && process.env.USEROP_INDEXER_CATCHUP_ENABLED !== "false";
+  private readonly enabled = process.env.USEROP_INDEXER_ENABLED !== "false" && process.env.USEROP_INDEXER_CATCHUP_ENABLED !== "false" && runsBackgroundWork();
   private readonly intervalMs = readPositive("USEROP_INDEXER_CATCHUP_INTERVAL_MS", 10 * 60_000);
   private readonly startupDelayMs = readPositive("USEROP_INDEXER_CATCHUP_STARTUP_DELAY_MS", 5_000);
   private readonly budgetMs = readPositive("USEROP_INDEXER_CATCHUP_BUDGET_MS", 120_000);

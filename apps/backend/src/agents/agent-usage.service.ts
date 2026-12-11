@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { EventBus, type AaEvent } from "../events/event-bus";
 import { AgentsRepository } from "./agents.repository";
@@ -16,6 +17,7 @@ export class AgentUsageService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly agents: AgentsRepository, @Inject(EventBus) private readonly bus: EventBus) {}
 
   onModuleInit(): void {
+    if (!runsBackgroundWork()) return; // PROCESS_ROLE=api: the worker processes consume settlement events
     this.stop = this.bus.consume("agent-usage", `${process.pid}`, (event) => this.handle(event));
   }
 

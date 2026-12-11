@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { AccountsRepository } from "../accounts/accounts.repository";
@@ -98,7 +99,7 @@ export class SyncSchedulerService implements OnModuleInit, OnModuleDestroy {
     this.stopListening = onAccountCreated(({ address, chainId }) => {
       void this.sync.syncAccount(address, chainId, "FULL_SYNC").catch((error: Error) => this.logger.warn(`Initial sync of ${address} failed: ${error.message.slice(0, 160)}`));
     });
-    if (!this.config.enabled) return;
+    if (!this.config.enabled || !runsBackgroundWork()) return;
     this.first = setTimeout(() => void this.tick(), this.config.startupDelayMs);
     this.first.unref?.();
     this.timer = setInterval(() => void this.tick(), this.config.tickMs);

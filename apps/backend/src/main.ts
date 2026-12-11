@@ -2,19 +2,30 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Logger } from "@nestjs/common";
 import { AppModule } from "./app.module";
+import { assertValidEnv } from "./config/env.validation";
+import { createHttpRateLimit } from "./common/http-rate-limit";
+import { RedisService } from "./redis/redis.service";
+import { observeHttp } from "./metrics/metrics";
+import { captureError, flushErrorTracking, initErrorTracking } from "./observability/error-tracking";
+import { ErrorTrackingFilter } from "./observability/error-tracking.filter";
+import { HttpAdapterHost } from "@nestjs/core";
 
 type RequestLike = {
   ip?: string;
   socket: { remoteAddress?: string };
   method: string;
+  path: string;
   originalUrl: string;
+  route?: { path?: string };
+  headers: Record<string, string | string[] | undefined>;
 };
 type ResponseLike = {
   statusCode: number;
+  setHeader: (name: string, value: string) => void;
   status: (code: number) => { json: (body: unknown) => void };
   on: (event: "finish", callback: () => void) => void;
 };
-type NextFunction = () => void;
+type NextFunction = (error?: unknown) => void;
 
 function parseCorsOrigins(): boolean | string[] {
   const raw = process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || "";
@@ -31,42 +42,27 @@ function parseCorsOrigins(): boolean | string[] {
   }
 }
 
-function createRateLimitMiddleware() {
-  const maxRequests = Number(process.env.RATE_LIMIT_MAX || 0);
-  if (!Number.isFinite(maxRequests) || maxRequests <= 0) return null;
-
-  const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000);
-  const hits = new Map<string, { count: number; resetAt: number }>();
-
-  // Drop expired windows periodically so many distinct clients cannot grow this map without bound.
-  setInterval(() => {
-    const now = Date.now();
-    for (const [key, value] of hits) if (value.resetAt <= now) hits.delete(key);
-  }, Math.max(windowMs, 10_000)).unref();
-
-  return (req: RequestLike, res: ResponseLike, next: NextFunction) => {
-    const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || "unknown";
-    const current = hits.get(key);
-    const bucket = current && current.resetAt > now
-      ? current
-      : { count: 0, resetAt: now + windowMs };
-
-    bucket.count += 1;
-    hits.set(key, bucket);
-
-    if (bucket.count > maxRequests) {
-      res.status(429).json({ statusCode: 429, message: "Too many requests", error: "Too Many Requests" });
-      return;
-    }
-
-    next();
-  };
-}
+const processLogger = new Logger("Process");
+// A stray rejected promise is logged instead of silently ignored; an uncaught exception leaves the process in an
+// unknown state, so it is logged and the process exits for the platform to restart it.
+initErrorTracking();
+process.on("unhandledRejection", (reason) => {
+  captureError(reason, { source: "unhandledRejection" });
+  processLogger.error(`Unhandled promise rejection: ${reason instanceof Error ? reason.stack || reason.message : String(reason)}`);
+});
+process.on("uncaughtException", (error) => {
+  processLogger.error(`Uncaught exception, exiting: ${error.stack || error.message}`);
+  captureError(error, { source: "uncaughtException" });
+  void flushErrorTracking().finally(() => process.exit(1));
+});
 
 async function bootstrap() {
+  // Fail fast on bad configuration (production) before connecting to anything.
+  assertValidEnv(process.env, { warn: (m: string) => processLogger.warn(m), error: (m: string) => processLogger.error(m) });
+
   // rawBody keeps the exact bytes of each request: webhook signatures are computed over them, not over parsed JSON.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  app.useGlobalFilters(new ErrorTrackingFilter(app.get(HttpAdapterHost).httpAdapter));
   app.useBodyParser("json", { limit: process.env.HTTP_JSON_BODY_LIMIT || "1mb" });
   const logger = new Logger("HTTP");
 
@@ -75,8 +71,11 @@ async function bootstrap() {
   // Behind a load balancer req.ip is the balancer unless Express is told how many proxy hops to trust.
   const trustProxy = process.env.TRUST_PROXY;
   if (trustProxy) app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === "true");
+  else if (process.env.NODE_ENV === "production") {
+    logger.warn("TRUST_PROXY is not set: behind a load balancer every client shares one address for rate limiting.");
+  }
   app.disable("x-powered-by");
-  app.use((_req: RequestLike, res: ResponseLike & { setHeader: (name: string, value: string) => void }, next: NextFunction) => {
+  app.use((_req: RequestLike, res: ResponseLike, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -86,12 +85,17 @@ async function bootstrap() {
     next();
   });
 
-  const rateLimitMiddleware = createRateLimitMiddleware();
-  if (rateLimitMiddleware) app.use(rateLimitMiddleware);
+  // Shared across replicas through Redis; on by default (RATE_LIMIT_MAX=0 turns it off).
+  const rateLimit = createHttpRateLimit(app.get(RedisService));
+  if (rateLimit) app.use(rateLimit);
+
   app.use((req: RequestLike, res: ResponseLike, next: NextFunction) => {
     const started = Date.now();
     res.on("finish", () => {
-      logger.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`);
+      // Path without the query string: query values (addresses, hashes) stay out of the logs.
+      const ms = Date.now() - started;
+      logger.log(`${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${ms}ms`);
+      observeHttp(req.method, req.route?.path, res.statusCode, ms / 1000);
     });
     next();
   });
@@ -112,4 +116,7 @@ async function bootstrap() {
   server.requestTimeout = 120_000;
 }
 
-void bootstrap();
+bootstrap().catch((error: Error) => {
+  processLogger.error(`Startup failed: ${error.message}`);
+  process.exit(1);
+});

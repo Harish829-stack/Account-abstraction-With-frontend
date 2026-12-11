@@ -97,6 +97,9 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
 
     mapping(address => TokenConfig) public tokenConfigs;
     address[] public supportedTokens;
+    /// @dev Every token ever added (enabled or paused). `tokenConfigs[t].decimals > 0` is not a safe "known" test
+    ///      because a token may report 0 decimals; kept separate so the public `tokenConfigs` getter is unchanged.
+    mapping(address => bool) private _knownToken;
 
     /// @notice How long the last good on-chain prices may stand in when a feed is stale during postOp.
     uint256 public constant FALLBACK_PRICE_AGE = 1 days;
@@ -161,7 +164,7 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
         require(token != address(0), "PM: zero token");
         require(_tokenUsdFeed != address(0), "PM: zero feed");
         require(_minTokenPriceUsd > 0, "PM: zero min price");
-        require(!tokenConfigs[token].enabled, "PM: already added");
+        require(!_knownToken[token], "PM: already added");
 
         uint8 dec = IERC20Metadata(token).decimals();
         uint8 feedDec = AggregatorV3Interface(_tokenUsdFeed).decimals();
@@ -173,13 +176,14 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
             tokenUsdFeed: AggregatorV3Interface(_tokenUsdFeed),
             minTokenPriceUsd: _minTokenPriceUsd
         });
+        _knownToken[token] = true;
         supportedTokens.push(token);
         emit TokenAdded(token, dec, _tokenUsdFeed);
     }
 
     /// @notice Pause or resume a token without removing it.
     function setTokenEnabled(address token, bool enabled) external onlyOwner {
-        require(tokenConfigs[token].decimals > 0, "PM: unknown token");
+        require(_knownToken[token], "PM: unknown token");
         tokenConfigs[token].enabled = enabled;
         emit TokenEnabled(token, enabled);
     }
@@ -191,7 +195,7 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
         address token,
         address newFeed
     ) external onlyOwner {
-        require(tokenConfigs[token].decimals > 0, "PM: unknown token");
+        require(_knownToken[token], "PM: unknown token");
         require(newFeed != address(0), "PM: zero feed");
 
         uint8 newFeedDec = AggregatorV3Interface(newFeed).decimals();
@@ -225,7 +229,7 @@ contract MultiTokenPaymaster is IPaymaster, Ownable, ReentrancyGuard {
         address token,
         uint256 _minPrice
     ) external onlyOwner {
-        require(tokenConfigs[token].decimals > 0, "PM: unknown token");
+        require(_knownToken[token], "PM: unknown token");
         require(_minPrice > 0, "PM: zero price");
         tokenConfigs[token].minTokenPriceUsd = _minPrice;
     }
