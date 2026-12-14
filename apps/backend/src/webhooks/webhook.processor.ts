@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { IndexerService } from "../indexer/indexer.service";
 import { sanitizeRpcMessage } from "../common/rpc";
@@ -54,7 +55,7 @@ export class WebhookProcessor implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    if (!this.config.enabled) return;
+    if (!this.config.enabled || !runsBackgroundWork()) return;
     this.logger.log(`Webhook worker running every ${this.config.pollIntervalMs}ms`);
     this.timer = setInterval(() => void this.tick(), this.config.pollIntervalMs);
     this.timer.unref?.();

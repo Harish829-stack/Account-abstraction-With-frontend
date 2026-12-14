@@ -1,0 +1,15 @@
+# Secret scanning (CI: .github/workflows/ci.yml, job "security"). Default gitleaks rules plus repo-specific allowlists.
+# A real finding means: rotate the secret first, then remove it from the code. Never allowlist a live secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Templates with empty placeholders, lockfiles and test fixtures with synthetic keys"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)test/''',
+  '''(^|/)evals/''',
+  '''\.spec\.ts$''',
+  '''\.test\.(c?js|mjs)$''',
+]

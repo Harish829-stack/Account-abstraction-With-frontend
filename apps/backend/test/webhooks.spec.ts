@@ -45,7 +45,10 @@ const ENABLED_ENV = {
   ALCHEMY_WEBHOOK_ENABLED: "true",
   ALCHEMY_WEBHOOK_SIGNING_KEYS: JSON.stringify({ wh_sepolia: KEY, wh_base: KEY2 }),
   ALCHEMY_WEBHOOK_IDS: JSON.stringify({ "11155111": "wh_sepolia", "84532": "wh_base" }),
-  ALCHEMY_AUTH_TOKEN: "token-secret-0123456789abcdef"
+  ALCHEMY_AUTH_TOKEN: "token-secret-0123456789abcdef",
+  // Hermetic: a developer's local .env must not switch these tests into managed-webhook mode.
+  WEBHOOK_PUBLIC_URL: undefined as string | undefined,
+  WEBHOOK_KEY_ENCRYPTION_KEY: undefined as string | undefined
 };
 
 describe("verifyAlchemySignature", () => {
