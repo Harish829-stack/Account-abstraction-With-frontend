@@ -17,3 +17,18 @@ export function announceAccountCreated(account: { address: string; chainId: numb
     try { listener(account); } catch { /* a listener must never fail an upsert */ }
   }
 }
+
+/**
+ * Set by the webhook manager while it registers new accounts with the provider in this process. It then owns the
+ * first read (subscribe first, read second), so the sync scheduler skips its immediate read instead of reading twice.
+ * In an API-only process (no manager) this stays false and the scheduler reads at once, as before.
+ */
+let subscribeFirst = false;
+
+export function setNewAccountsSubscribeFirst(value: boolean): void {
+  subscribeFirst = value;
+}
+
+export function newAccountsSubscribeFirst(): boolean {
+  return subscribeFirst;
+}

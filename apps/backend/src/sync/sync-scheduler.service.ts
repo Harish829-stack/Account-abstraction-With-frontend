@@ -2,7 +2,7 @@ import { runsBackgroundWork } from "../common/process-role";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { AccountsRepository } from "../accounts/accounts.repository";
-import { onAccountCreated } from "../common/account-events";
+import { newAccountsSubscribeFirst, onAccountCreated } from "../common/account-events";
 import { getDependencyGate, isInfraError } from "../common/dependency-gate";
 import { webhookPath } from "../common/webhook-path";
 import { RedisService } from "../redis/redis.service";
@@ -97,6 +97,8 @@ export class SyncSchedulerService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     // A new account is read right away (coalesced by SyncService) instead of waiting for the next scheduler pass.
     this.stopListening = onAccountCreated(({ address, chainId }) => {
+      // With managed webhooks the manager subscribes the address first and then reads it (one read, no gap).
+      if (newAccountsSubscribeFirst()) return;
       void this.sync.syncAccount(address, chainId, "FULL_SYNC").catch((error: Error) => this.logger.warn(`Initial sync of ${address} failed: ${error.message.slice(0, 160)}`));
     });
     if (!this.config.enabled || !runsBackgroundWork()) return;
