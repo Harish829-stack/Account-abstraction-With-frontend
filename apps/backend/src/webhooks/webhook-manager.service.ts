@@ -17,6 +17,7 @@ import {
 } from "./webhook-kinds";
 import { WebhookRegistryRepository, type PendingAccount, type ProviderWebhookRow } from "./webhook-registry.repository";
 import { getDependencyGate, isInfraError } from "../common/dependency-gate";
+import { onAccountCreated, setNewAccountsSubscribeFirst } from "../common/account-events";
 import { alchemyNetworkFor, loadWebhookConfig, type WebhookConfig } from "./webhook.config";
 
 export interface ReconcileSummary {
@@ -32,6 +33,10 @@ const WEBHOOK_PATH = "/webhooks/alchemy";
 const LOCK_TTL_MS = 5 * 60_000;
 const MAX_ROUNDS_PER_KIND = 20;
 const MAX_BACKOFF_MS = 30 * 60_000;
+/** New accounts registered within this window share one reconcile pass. */
+export const WAKE_DEBOUNCE_MS = 1_500;
+/** If subscribing takes longer than this, new accounts are read anyway so the wallet never waits on the provider. */
+export const WAKE_FALLBACK_MS = 15_000;
 
 /**
  * Keeps Alchemy's webhooks in line with the smart accounts in our database, so nobody has to click through the
@@ -62,6 +67,9 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
   private readonly retryAfter = new Map<string, number>();
   private readonly failureCount = new Map<string, number>();
   private last: { at: string; summary: ReconcileSummary } | null = null;
+  private readonly newAccounts = new Map<string, { address: string; chainId: number }>();
+  private wakeTimer: NodeJS.Timeout | undefined;
+  private stopListening: (() => void) | undefined;
 
   constructor(
     private readonly registry: WebhookRegistryRepository,
@@ -77,6 +85,10 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.logger.log(`Managing Alchemy webhooks for ${this.config.publicUrl}; reconcile every ${this.config.reconcileIntervalMs}ms`);
+    // A newly registered account (deployed or not: a counterfactual address receives deposits too) is subscribed
+    // within seconds instead of at the next timed pass, then read once.
+    this.stopListening = onAccountCreated((account) => this.wake(account));
+    setNewAccountsSubscribeFirst(true);
     this.first = setTimeout(() => void this.reconcile(), 2_000);
     this.first.unref?.();
     this.timer = setInterval(() => void this.reconcile(), this.config.reconcileIntervalMs);
@@ -84,6 +96,11 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopListening?.();
+    this.stopListening = undefined;
+    setNewAccountsSubscribeFirst(false);
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = undefined;
     if (this.first) clearTimeout(this.first);
     if (this.timer) clearInterval(this.timer);
   }
@@ -92,13 +109,64 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
     return this.last;
   }
 
+  /** Queues a new account and schedules one debounced pass for everything queued. */
+  wake(account: { address: string; chainId: number }): void {
+    this.newAccounts.set(`${account.chainId}:${account.address.toLowerCase()}`, account);
+    if (this.wakeTimer) return;
+    this.wakeTimer = setTimeout(() => void this.runWake(), WAKE_DEBOUNCE_MS);
+    this.wakeTimer.unref?.();
+  }
+
+  /**
+   * Subscribes the queued accounts, then makes sure each one was read: the pass reads every account it subscribed, and
+   * any account it could not subscribe (provider down, backoff, lock held elsewhere, slow provider) is read directly.
+   * Webhooks then cover what happens next, and the backup poll covers whatever a failed subscription misses.
+   */
+  async runWake(): Promise<void> {
+    this.wakeTimer = undefined;
+    if (this.newAccounts.size === 0) return;
+    if (this.running) {
+      // A pass is in progress and may have listed pending accounts before these existed: try again shortly.
+      this.wakeTimer = setTimeout(() => void this.runWake(), WAKE_DEBOUNCE_MS);
+      this.wakeTimer.unref?.();
+      return;
+    }
+    const batch = [...this.newAccounts.values()];
+    this.newAccounts.clear();
+    const refreshed = new Set<string>();
+    let fellBack = false;
+    const fallback = setTimeout(() => { fellBack = true; void this.readMissing(batch, refreshed); }, WAKE_FALLBACK_MS);
+    fallback.unref?.();
+    try {
+      await this.reconcile(Date.now(), refreshed);
+    } finally {
+      clearTimeout(fallback);
+    }
+    if (!fellBack) await this.readMissing(batch, refreshed);
+  }
+
+  private async readMissing(batch: Array<{ address: string; chainId: number }>, refreshed: Set<string>): Promise<void> {
+    const byChain = new Map<number, string[]>();
+    for (const account of batch) {
+      const key = `${account.chainId}:${account.address.toLowerCase()}`;
+      if (refreshed.has(key)) continue;
+      refreshed.add(key);
+      byChain.set(account.chainId, [...(byChain.get(account.chainId) ?? []), account.address]);
+    }
+    for (const [chainId, addresses] of byChain) {
+      const result = await this.refresher.refresh(chainId, addresses);
+      if (result.failed > 0) this.logger.warn(`First read failed for ${result.failed} new account(s) on chain ${chainId}; the backup poll will read them`);
+    }
+  }
+
   /** Clears the failure backoff so the next pass tries everything now (admin "reconcile now"). */
   forget(): void {
     this.retryAfter.clear();
     this.failureCount.clear();
   }
 
-  async reconcile(now = Date.now()): Promise<ReconcileSummary> {
+  /** `refreshedOut` collects `${chainId}:${address}` (lowercase) for every account this pass subscribed and read. */
+  async reconcile(now = Date.now(), refreshedOut?: Set<string>): Promise<ReconcileSummary> {
     const summary: ReconcileSummary = { chains: 0, subscribed: 0, created: 0, replaced: 0, failures: 0, skipped: 0 };
     if (!this.config.manage || this.running) return summary;
     if (!getDependencyGate().allow("db")) return summary;
@@ -134,6 +202,7 @@ export class WebhookManagerService implements OnModuleInit, OnModuleDestroy {
         // before it is already in the read.
         if (touched.size > 0) {
           const result = await this.refresher.refresh(chainId, [...touched.values()]);
+          for (const address of touched.values()) refreshedOut?.add(`${chainId}:${address.toLowerCase()}`);
           if (result.failed > 0) this.logger.warn(`Initial refresh failed for ${result.failed} account(s) on chain ${chainId}; the backup poll and the next webhook event will refresh them`);
         }
       }

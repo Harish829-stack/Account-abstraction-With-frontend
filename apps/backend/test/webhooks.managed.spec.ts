@@ -6,6 +6,7 @@ import { openSecret, sealSecret } from "../src/webhooks/webhook-crypto";
 import { WebhookHealthService } from "../src/webhooks/webhook-health.service";
 import { WebhookKeyStore } from "../src/webhooks/webhook-keystore.service";
 import { WebhookManagerService } from "../src/webhooks/webhook-manager.service";
+import { announceAccountCreated, newAccountsSubscribeFirst, setNewAccountsSubscribeFirst } from "../src/common/account-events";
 import { WebhookRegistryRepository, type ProviderWebhookRow } from "../src/webhooks/webhook-registry.repository";
 import {
   addressFromTopic,
@@ -750,5 +751,69 @@ describe("IndexerService poll rhythm with webhooks", () => {
     setWebhookPathReachable(true);
     tick();
     expect(poll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("WebhookManagerService: new accounts are subscribed at once", () => {
+  const start = (manager: WebhookManagerService) => withEnv({ PROCESS_ROLE: undefined }, () => manager.onModuleInit());
+
+  afterEach(() => setNewAccountsSubscribeFirst(false));
+
+  it("subscribes a newly registered account on wake, then reads it once (no timer, no double read)", async () => {
+    const { manager, client, refresher } = buildManager(accountList(1));
+    start(manager);
+    try {
+      expect(newAccountsSubscribeFirst()).toBe(true);
+      announceAccountCreated({ address: addr(1), chainId: CHAIN });
+      await manager.runWake();
+      expect(client.createAddressActivity).toHaveBeenCalledTimes(1);
+      expect(client.createAddressActivity.mock.calls[0][0].addresses).toEqual([addr(1)]);
+      // Subscribed first, read second, and only once.
+      expect(refresher.refresh).toHaveBeenCalledTimes(1);
+      expect(refresher.refresh).toHaveBeenCalledWith(CHAIN, [addr(1)]);
+      const lastProviderCall = Math.max(...[client.createAddressActivity, client.createGraphql].map((m) => Math.max(...m.mock.invocationCallOrder)));
+      expect(refresher.refresh.mock.invocationCallOrder[0]).toBeGreaterThan(lastProviderCall);
+    } finally {
+      manager.onModuleDestroy();
+    }
+    expect(newAccountsSubscribeFirst()).toBe(false);
+  });
+
+  it("merges accounts registered close together into one pass", async () => {
+    const { manager, refresher } = buildManager(accountList(3));
+    const reconcile = jest.spyOn(manager, "reconcile");
+    start(manager);
+    try {
+      for (const n of [1, 2, 3]) announceAccountCreated({ address: addr(n), chainId: CHAIN });
+      await manager.runWake();
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(refresher.refresh).toHaveBeenCalledTimes(1);
+      expect(refresher.refresh.mock.calls[0][1]).toEqual([addr(1), addr(2), addr(3)]);
+    } finally {
+      manager.onModuleDestroy();
+    }
+  });
+
+  it("still reads a new account when it could not be subscribed, so the wallet never waits on the provider", async () => {
+    const { manager, refresher } = buildManager(accountList(1));
+    jest.spyOn(manager, "reconcile").mockResolvedValue({ chains: 1, subscribed: 0, created: 0, replaced: 0, failures: 3, skipped: 0 });
+    start(manager);
+    try {
+      announceAccountCreated({ address: addr(1), chainId: CHAIN });
+      await manager.runWake();
+      expect(refresher.refresh).toHaveBeenCalledWith(CHAIN, [addr(1)]);
+    } finally {
+      manager.onModuleDestroy();
+    }
+  });
+
+  it("does not take over the first read when webhooks are not managed (the scheduler reads at once)", () => {
+    const { manager } = buildManager(accountList(1), { ...MANAGED_ENV, ALCHEMY_AUTH_TOKEN: "" });
+    start(manager);
+    try {
+      expect(newAccountsSubscribeFirst()).toBe(false);
+    } finally {
+      manager.onModuleDestroy();
+    }
   });
 });
