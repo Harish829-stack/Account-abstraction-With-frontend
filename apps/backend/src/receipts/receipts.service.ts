@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import * as ss from "@aa/smart-sessions";
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { Chain, SmartAccount, UserOperation } from "@prisma/client";
@@ -41,7 +42,7 @@ function toBlockNumber(value: unknown): number | undefined {
 @Injectable()
 export class ReceiptsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ReceiptsService.name);
-  private readonly enabled = process.env.USEROP_RECEIPT_WORKER_ENABLED !== "false";
+  private readonly enabled = process.env.USEROP_RECEIPT_WORKER_ENABLED !== "false" && runsBackgroundWork();
   private readonly intervalMs = this.readPositiveEnv("USEROP_RECEIPT_POLL_INTERVAL_MS", 15_000);
   private readonly batchSize = this.readPositiveEnv("USEROP_RECEIPT_BATCH_SIZE", 25);
   /** Not in the bundler mempool and not on chain after this long: dropped. */

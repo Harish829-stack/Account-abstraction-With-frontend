@@ -27,7 +27,7 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthRequest>();
     const path = req.path.replace(/\/+$/, "").toLowerCase();
-    if ((req.method === "GET" && ["/config", "/health", "/health/ready"].includes(path))
+    if ((req.method === "GET" && ["/config", "/health", "/health/ready", "/metrics"].includes(path))
       || (req.method === "POST" && ["/auth/challenge", "/auth/verify", "/webhooks/alchemy"].includes(path))) return true;
 
     // Other services call the gateway with the service token instead of a wallet session.

@@ -1,3 +1,4 @@
+import { runsBackgroundWork } from "../common/process-role";
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { setWebhookPathReachable, webhookPath } from "../common/webhook-path";
 import { IndexerService } from "../indexer/indexer.service";
@@ -48,7 +49,7 @@ export class WebhookHealthService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    if (!this.config.enabled) return;
+    if (!this.config.enabled || !runsBackgroundWork()) return;
     this.first = setTimeout(() => void this.startup(), 3_000);
     this.first.unref?.();
     this.beatTimer = setInterval(() => void this.beat(), this.config.heartbeatIntervalMs);
