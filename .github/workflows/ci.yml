@@ -29,8 +29,8 @@ jobs:
         ports: ["6379:6379"]
     defaults: { run: { working-directory: apps/backend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
         working-directory: packages/smart-sessions
@@ -53,8 +53,8 @@ jobs:
         image: redis:7
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
         working-directory: packages/smart-sessions
@@ -80,8 +80,8 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
       - run: npm ci
@@ -96,8 +96,8 @@ jobs:
   contracts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
       - run: npx hardhat compile
@@ -110,8 +110,8 @@ jobs:
     # with its reason in slither-accepted.json. Low findings are reported in the job summary but never block.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
       - uses: actions/setup-python@v7
@@ -133,8 +133,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       # nexus.test.js checks the frontend's Nexus constants against @aa/smart-sessions, which needs its own ethers.
       - run: npm ci
@@ -149,9 +149,9 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - name: No obfuscated payloads in tracked source
         run: scripts/check-obfuscated-payload.sh
@@ -191,7 +191,7 @@ jobs:
           - { name: backend, dockerfile: apps/backend/Dockerfile }
           - { name: chatbot, dockerfile: chatbot-server/Dockerfile }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build ${{ matrix.service.name }} image
         run: docker build -f ${{ matrix.service.dockerfile }} -t aa-${{ matrix.service.name }}:ci .
       - name: Runs as a non-root user on Node 24
@@ -209,8 +209,8 @@ jobs:
       GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
       EVAL_MIN_PASS_RATE: "0.85"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
         working-directory: packages/smart-sessions
@@ -219,6 +219,6 @@ jobs:
         run: |
           if [ -z "$GROQ_API_KEY" ]; then echo "GROQ_API_KEY secret not set: skipping live evals"; exit 0; fi
           node evals/run.js --repeat 2 --json eval-report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: agent-eval-report, path: chatbot-server/eval-report.json, if-no-files-found: ignore }
