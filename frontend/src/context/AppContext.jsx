@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { ethers } from "ethers";
 import { SmartAccountABI, K1ValidatorABI } from "../utils/abis";
 import { useToast } from "./ToastContext";
@@ -27,6 +27,8 @@ import {
 import { getFriendlyErrorMessage } from "../utils/errors";
 import { authenticatedFetch, configureWalletAuth, clearWalletAuth } from "../utils/auth";
 import { connectEventStream } from "../utils/eventStream";
+import { LEGACY_WALLET_ID, selectReconnectWallet, walletDiscovery } from "../utils/walletDiscovery";
+import WalletPicker from "../components/WalletPicker";
 import { getAaveUsdc, getFinancialPortfolio, getMarketPrices, invalidateForPush } from "../utils/backendApi";
 import { ActionTag, expandActionTags, labelToActionTag, normalizeActionTags } from "../constants/actionTags";
 import { readStoredJson, readStoredString, removeStoredValue, StorageKey, subscribeToStorage, writeStoredJson, writeStoredString } from "../utils/storage";
@@ -38,6 +40,8 @@ const AGENT_READY_CACHE_KEY = "aa_wallet_agent_ready_accounts";
 const SHARED_DATA_MAX_AGE_MS = 5 * 60 * 1000;
 /** Waits before re-reading the profile after a failure (then give up and log why). */
 const PROFILE_RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
+/** How long to wait for an EIP-6963 wallet before reconnecting through window.ethereum. */
+const LEGACY_WALLET_WAIT_MS = 300;
 const EMPTY_SHARED_DATA_CACHE = {
   portfolio: {},
   prices: {},
@@ -143,6 +147,13 @@ export const AppProvider = ({ children }) => {
 
   const [provider, setProvider] = useState(null);
   const [signer, setSigner] = useState(null);
+  // Wallets announced through EIP-6963, and the one the user connected with. Everything wallet-related must go
+  // through activeWallet.provider: window.ethereum may belong to a different extension.
+  const wallets = useSyncExternalStore(walletDiscovery.subscribe, walletDiscovery.getWallets);
+  const [activeWallet, setActiveWallet] = useState(null);
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
+  const connectAttemptRef = useRef(0);
+  const autoConnectDoneRef = useRef(false);
   const toast = useToast();
   const [eoaAddress, setEoaAddress] = useState(null);
   const [chainId, setChainId] = useState(null);
@@ -1045,25 +1056,35 @@ export const AppProvider = ({ children }) => {
     return () => clearInterval(interval);
   }, []); // runs once, uses refs to avoid stale closures
 
-  const connectWallet = async () => {
-    if (!window.ethereum) {
-      toast.error("MetaMask (window.ethereum) is required!");
-      return;
+  /**
+   * Opens a session with one wallet. `silent` reconnects without prompting and does nothing when the wallet has not
+   * already authorised this site. A newer attempt or a disconnect makes an older one stop.
+   */
+  const connectWith = async (wallet, { silent = false } = {}) => {
+    const attempt = ++connectAttemptRef.current;
+    const isStale = () => attempt !== connectAttemptRef.current;
+    autoConnectDoneRef.current = true;
+    setWalletPickerOpen(false);
+    if (!silent) {
+      setGlobalLoading(true, "Connecting Wallet...");
+      setIsConnecting(true);
     }
-    setGlobalLoading(true, "Connecting Wallet...");
-    setIsConnecting(true);
     try {
-      removeStoredValue(StorageKey.USER_DISCONNECTED);
-      await window.ethereum.request({ method: "eth_requestAccounts" });
-      const browserProvider = new ethers.BrowserProvider(window.ethereum);
+      const accounts = await wallet.provider.request({ method: silent ? "eth_accounts" : "eth_requestAccounts" });
+      if (isStale() || (silent && !accounts?.length)) return;
+      const browserProvider = new ethers.BrowserProvider(wallet.provider);
       const network = await browserProvider.getNetwork();
       const currentChainId = Number(network.chainId);
 
       const _signer = await browserProvider.getSigner();
       const address = await _signer.getAddress();
+      if (isStale()) return;
+      removeStoredValue(StorageKey.USER_DISCONNECTED);
+      writeStoredString(StorageKey.WALLET_RDNS, wallet.rdns);
       // Configure sign-in first: every data read goes through the backend now, and the effects that fire on
       // provider/chain/address changes must find the wallet session ready.
       configureWalletAuth({ signer: _signer, address, chainId: currentChainId });
+      setActiveWallet(wallet);
       setProvider(browserProvider);
       setChainId(currentChainId);
       setSigner(_signer);
@@ -1074,21 +1095,51 @@ export const AppProvider = ({ children }) => {
       // Stay on home to show the dashboard
 
     } catch (error) {
-      if (error.code === 4001) {
-        toast.error("Transaction rejected by user.");
+      if (isStale()) return;
+      if (silent) {
+        console.error("Auto-connect failed", error);
+      } else if (error.code === 4001) {
+        toast.error("Connection request rejected.");
       } else {
         console.error(error);
         toast.error(getFriendlyErrorMessage(error, "We could not connect your wallet. Please try again."));
       }
     } finally {
-      setIsConnecting(false);
-      setGlobalLoading(false);
+      if (!silent && !isStale()) {
+        setIsConnecting(false);
+        setGlobalLoading(false);
+      }
     }
   };
 
+  // Used directly as an onClick handler, so it takes no arguments.
+  const connectWallet = () => {
+    walletDiscovery.refresh();
+    const found = walletDiscovery.getWallets();
+    if (found.length > 1) {
+      setWalletPickerOpen(true);
+      return;
+    }
+    const wallet = found[0] || walletDiscovery.getLegacyWallet();
+    if (!wallet) {
+      toast.error("No wallet found. Install a browser wallet such as MetaMask, then reload this page.");
+      return;
+    }
+    void connectWith(wallet);
+  };
+
+  const closeWalletPicker = useCallback(() => setWalletPickerOpen(false), []);
+
   const disconnect = () => {
+    connectAttemptRef.current++; // a connection still in progress must not bring the session back
+    if (isConnecting) {
+      setIsConnecting(false);
+      setGlobalLoading(false);
+    }
     clearWalletAuth();
     writeStoredString(StorageKey.USER_DISCONNECTED, 'true');
+    removeStoredValue(StorageKey.WALLET_RDNS);
+    setActiveWallet(null);
     setProvider(null);
     setSigner(null);
     setEoaAddress(null);
@@ -1108,14 +1159,14 @@ export const AppProvider = ({ children }) => {
   };
 
   const switchNetwork = async (targetChainId = expectedChainId) => {
-    if (!window.ethereum) {
-      toast.error("MetaMask is required to switch networks!");
+    if (!activeWallet) {
+      toast.error("Connect your wallet to switch networks.");
       return;
     }
     const targetChain = getChainConfig(targetChainId);
     const hexChainId = "0x" + targetChainId.toString(16);
     try {
-      await window.ethereum.request({
+      await activeWallet.provider.request({
         method: "wallet_switchEthereumChain",
         params: [{ chainId: hexChainId }],
       });
@@ -1123,7 +1174,7 @@ export const AppProvider = ({ children }) => {
       if (switchError.code === 4902) {
         try {
           if (targetChain?.switchNetwork) {
-            await window.ethereum.request({
+            await activeWallet.provider.request({
               method: "wallet_addEthereumChain",
               params: [{
                 chainId: hexChainId,
@@ -1146,62 +1197,50 @@ export const AppProvider = ({ children }) => {
   };
 
 
+  // Follow account and network changes of the connected wallet only; other installed wallets are irrelevant.
   useEffect(() => {
-    if (window.ethereum) {
-      const handleAccountsChanged = (accounts) => {
-        if (accounts.length === 0) {
-          disconnect();
-        } else {
-          disconnect();
-          connectWallet();
-        }
-      };
-      const handleChainChanged = () => {
-        clearWalletAuth();
-        window.location.reload();
-      };
-
-      window.ethereum.on('accountsChanged', handleAccountsChanged);
-      window.ethereum.on('chainChanged', handleChainChanged);
-
-      return () => {
-        if (window.ethereum.removeListener) {
-          window.ethereum.removeListener('accountsChanged', handleAccountsChanged);
-          window.ethereum.removeListener('chainChanged', handleChainChanged);
-        }
-      }
-    }
-  }, []);
-
-  // On mount, auto-connect if already authorized in MetaMask
-  useEffect(() => {
-    const autoConnect = async () => {
-      if (readStoredString(StorageKey.USER_DISCONNECTED) === 'true') return;
-      if (window.ethereum) {
-        try {
-          const accounts = await window.ethereum.request({ method: 'eth_accounts' });
-          if (accounts.length > 0) {
-            const browserProvider = new ethers.BrowserProvider(window.ethereum);
-            const network = await browserProvider.getNetwork();
-            const currentChainId = Number(network.chainId);
-
-            const _signer = await browserProvider.getSigner();
-            const address = await _signer.getAddress();
-            configureWalletAuth({ signer: _signer, address, chainId: currentChainId });
-            setProvider(browserProvider);
-            setChainId(currentChainId);
-            setSigner(_signer);
-            setEoaAddress(address);
-
-            await loadEOABalances(address, browserProvider, { includeOwnership: true });
-          }
-        } catch (e) {
-          console.error("Auto-connect failed", e);
-        }
+    const walletProvider = activeWallet?.provider;
+    if (!walletProvider?.on) return undefined;
+    const handleAccountsChanged = (accounts) => {
+      if (accounts.length === 0) {
+        disconnect();
+      } else if (accounts[0].toLowerCase() !== eoaAddress?.toLowerCase()) {
+        // Wallets also fire this right after the first approval, for the account that is already connected.
+        disconnect();
+        void connectWith(activeWallet);
       }
     };
-    autoConnect();
-  }, []);
+    const handleChainChanged = () => {
+      clearWalletAuth();
+      window.location.reload();
+    };
+
+    walletProvider.on('accountsChanged', handleAccountsChanged);
+    walletProvider.on('chainChanged', handleChainChanged);
+
+    return () => {
+      walletProvider.removeListener?.('accountsChanged', handleAccountsChanged);
+      walletProvider.removeListener?.('chainChanged', handleChainChanged);
+    };
+  }, [activeWallet, eoaAddress]);
+
+  // After a reload, reconnect to the last wallet if it still authorises this site. Wallets can announce late, so this
+  // re-runs as they appear until one matches.
+  useEffect(() => {
+    if (autoConnectDoneRef.current || readStoredString(StorageKey.USER_DISCONNECTED) === 'true') return undefined;
+    const lastRdns = readStoredString(StorageKey.WALLET_RDNS);
+    const wallet = selectReconnectWallet(wallets, lastRdns);
+    if (wallet) {
+      void connectWith(wallet, { silent: true });
+      return undefined;
+    }
+    if (wallets.length > 0 || (lastRdns && lastRdns !== LEGACY_WALLET_ID)) return undefined;
+    const timer = setTimeout(() => {
+      const legacy = walletDiscovery.getLegacyWallet();
+      if (legacy && !autoConnectDoneRef.current) void connectWith(legacy, { silent: true });
+    }, LEGACY_WALLET_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [wallets]);
 
   // Sync smart account dynamically whenever it changes.
   // Also fires a FULL_SYNC to bootstrap the ledger for new or returning wallets.
@@ -1267,5 +1306,10 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      {walletPickerOpen && <WalletPicker wallets={wallets} onSelect={connectWith} onClose={closeWalletPicker} />}
+    </AppContext.Provider>
+  );
 };
