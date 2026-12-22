@@ -3734,3 +3734,12 @@ a:hover {
 .username-modal__hint { margin: 0.45rem 0 0; font-size: 0.82rem; color: var(--text-muted); }
 .username-modal__hint--ok { color: var(--success, #2e9e6b); }
 .username-modal__hint--bad { color: var(--danger, #d64545); }
+
+/* Wallet picker (reuses the confirm-dialog shell) */
+.wallet-picker__list { display: grid; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+.wallet-picker__option { display: flex; align-items: center; gap: 0.8rem; width: 100%; min-height: 56px; padding: 0.6rem 0.8rem; border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3)); border-radius: 12px; background: transparent; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.wallet-picker__option:hover,
+.wallet-picker__option:focus-visible { border-color: currentColor; }
+.wallet-picker__option img { border-radius: 8px; object-fit: contain; flex: none; }
+.wallet-picker__text { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.wallet-picker__text small { font-weight: 400; color: var(--text-muted); }
