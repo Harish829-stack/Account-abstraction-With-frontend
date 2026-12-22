@@ -84,7 +84,7 @@ const toContractForm = (contracts = {}, fields = CONTRACT_FIELDS) => (
 );
 
 export default function AdminView() {
-  const { eoaAddress, env, chainId } = useAppContext();
+  const { eoaAddress, env, chainId, signer } = useAppContext();
   const toast = useToast();
 
   const [adminMode, setAdminMode] = useState('protocol');
@@ -375,8 +375,6 @@ export default function AdminView() {
 
   const approveHash = async () => {
     try {
-      const ethersProvider = new ethers.BrowserProvider(window.ethereum);
-      const signer = await ethersProvider.getSigner();
       const multisig = new ethers.Contract(MULTISIG_ADDRESS, MultisigABI, signer);
 
       const tx = await multisig.approveHash(txHash);
@@ -391,8 +389,6 @@ export default function AdminView() {
 
   const executeTx = async () => {
     try {
-      const ethersProvider = new ethers.BrowserProvider(window.ethereum);
-      const signer = await ethersProvider.getSigner();
       const multisig = new ethers.Contract(MULTISIG_ADDRESS, MultisigABI, signer);
 
       const msState = await getMultisigState({ chainId, txHash });

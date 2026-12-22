@@ -11,6 +11,7 @@ export const StorageKey = Object.freeze({
   CHAT_MESSAGES: 'aa_wallet_chat_messages',
   FINANCE_MESSAGES: 'aa_wallet_finance_messages',
   USER_DISCONNECTED: 'userDisconnected',
+  WALLET_RDNS: 'aa_wallet_last_wallet_rdns',
   SESSION_BURNER_KEY: 'session_burner_key',
   SESSION_BURNER_KEYS_MAP: 'session_burner_keys_map',
   WEBAUTHN_CREDENTIAL: 'webauthn_credential',
